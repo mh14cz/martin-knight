@@ -8,8 +8,8 @@ When a new key is added, or an old key starts doing something different, update 
 | --- | --- |
 | Left Arrow or A | Walk left. The knight faces left. |
 | Right Arrow or D | Walk right. The knight faces right. |
-| Space | Jump. Hold it for a higher jump. Tap it for a short hop. In the air, press it once more for a second jump. |
-| W | Jump, the same as Space, including the second jump in the air. If you hold W and press E, the E attack points up. This works on the ground and in the air. |
+| Space | Jump. Hold it for a higher jump. Tap it for a short hop. In the air, press it once more for a second jump. If you are touching an open stone door, jump enters the linked room instead of hopping. |
+| W | Jump, the same as Space, including the second jump in the air and entering a room from an open stone door. If you hold W and press E, the E attack points up. This works on the ground and in the air. |
 | S or Down Arrow | In the air, hold this while attacking to aim the attack down. On the ground, the attack still points forward. |
 | X or Z | Sword slash. See the attack table below. After you pick up the sword from the chest, he swings that longer gold sword. |
 | E | Half-circle attack. See the attack table below. |
@@ -31,5 +31,6 @@ When a new key is added, or an old key starts doing something different, update 
 | Hit an enemy | Takes one health block. The chest sword takes two. | Takes one health block. The chest sword takes two. |
 | Hit the crawling bug from the side | He does not get pushed | He bounces away, but does not turn around |
 | Downward hit | The knight bounces up | The knight bounces up, and the bug is not pushed |
+| Hit the stone door | The door rattles. The chest sword also cracks it. Three chest-sword hits open it, and the matching door in the other room opens too. After it opens, touch the doorway and press jump to enter the linked room. | The same as X or Z |
 
 Both attacks can defeat an enemy. The last hit makes a little explosion.

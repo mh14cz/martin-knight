@@ -1,5 +1,5 @@
-import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=124";
-import { tilesTouching } from "./level.js?v=124";
+import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=139";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=139";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;
@@ -332,6 +332,10 @@ function hitStoneWithSlash(player, level) {
     if (!overlaps(attack, tile)) {
       continue;
     }
+    // The stone door has its own hit rules. Do not bounce away from it.
+    if (tileBelongsToDoor(level, tile)) {
+      continue;
+    }
     player.slashHasHit = true;
     player.knockTimer = KNOCKBACK_TIME;
     player.knockDir = -player.facing;
@@ -440,7 +444,8 @@ export function getWaveBox(player, keepAfterHit) {
     };
   }
 
-  const width = 18;
+  // The chest sword reaches farther, matching the longer gold swing.
+  const width = player.goldSword ? 36 : 18;
   const height = 32;
   return {
     x: player.facing > 0

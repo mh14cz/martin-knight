@@ -9,7 +9,7 @@ When building levels, platforms, or hazards:
      - `^` = Spikes (hazard)
      - `s` = Switch, off. `S` = that switch turned on. Not solid.
      - `T` = Closed trap door. `t` = that door open. Not solid while open.
-     - `D` = Big stone door. Solid.
+     - `D` = Big stone door. Solid. After three chest-sword hits its tiles become empty air so the knight can walk through.
      - `c` = Closed chest. `C` = that chest opened by a hit. Not solid.
      - `E` = Enemy spawn point
      - `P` = Player start

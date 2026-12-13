@@ -1,8 +1,8 @@
-import { bounceBug, bugTouches, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBug, updateExplosions, updateFlyer, updateHopper, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=124";
-import { createBlankRoom, createClimbRoom, createLevel, createRightRoom, createUpperRoom, drawLevel, findHighPlatform, hitChest, hitDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=124";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=124";
-import { isLeftMouseHeld, isQuickClick, lightningJustPressed, respawnJustPressed } from "./input.js?v=124";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=124";
+import { bounceBug, bugTouches, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBug, updateExplosions, updateFlyer, updateHopper, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=139";
+import { createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=139";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=139";
+import { isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=139";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=139";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -12,6 +12,7 @@ let lastTime = 0;
 const cave = createLevel();
 const blankRoom = createBlankRoom();
 const climbRoom = createClimbRoom();
+const hallRoom = createHallRoom();
 const upperRoom = createUpperRoom();
 const rightRoom = createRightRoom();
 let room = cave;
@@ -133,6 +134,16 @@ function drawCave() {
   ctx.fillRect(36, 70, 728, 250);
 }
 
+// Put the knight in the middle of an open doorway.
+function placeInsideDoor(player, level) {
+  if (!level.doorRect) {
+    placePlayer(player, level.spawnX, level.spawnFeetY);
+    return;
+  }
+  const door = level.doorRect;
+  placePlayer(player, door.x + door.width / 2, level.spawnFeetY);
+}
+
 function frame(now) {
   if (lastTime === 0) {
     lastTime = now;
@@ -146,6 +157,25 @@ function frame(now) {
   if (respawnJustPressed()) {
     for (const foe of foes) {
       respawnEnemy(foe);
+    }
+  }
+
+  // Touching an open door and pressing jump enters the linked room.
+  // Read the jump here first so updatePlayer does not also make him hop.
+  const touchingClimbDoor = room === climbRoom
+    && doorIsOpen(climbRoom)
+    && insideDoorHitbox(climbRoom, getPlayerBox(player));
+  const touchingHallDoor = room === hallRoom
+    && doorIsOpen(hallRoom)
+    && insideDoorHitbox(hallRoom, getPlayerBox(player));
+  if (player.onGround && (touchingClimbDoor || touchingHallDoor) && jumpJustPressed()) {
+    if (touchingClimbDoor) {
+      room = hallRoom;
+      // Appear inside the matching open doorway.
+      placeInsideDoor(player, hallRoom);
+    } else {
+      room = climbRoom;
+      placeInsideDoor(player, climbRoom);
     }
   }
 
@@ -353,7 +383,14 @@ function frame(now) {
   const waveTouch = getWaveBox(player, true);
   // The sword from the chest only appears in the cave, so only that chest can open.
   const popped = room === cave ? hitChest(room, [slashBox, waveBox]) : null;
-  hitDoor(room, [slashBox, waveTouch], playerBox);
+  // Breaking either linked door opens both, so the path stays clear both ways.
+  if (hitDoor(room, [slashBox, waveTouch], playerBox, player.goldSword)) {
+    if (room === climbRoom) {
+      openStoneDoor(hallRoom);
+    } else if (room === hallRoom) {
+      openStoneDoor(climbRoom);
+    }
+  }
   updateDoorShake(room, deltaTime);
   if (popped) {
     swordItem = { x: popped.x, y: popped.y, restY: popped.restY, vy: -360, age: 0 };

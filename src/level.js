@@ -9,6 +9,7 @@
 // s = a switch (not solid). S means that same switch is on.
 // T = a closed trap door. t means that door is open.
 // D = a big stone door. It is solid.
+// After three chest-sword hits the door tiles become empty air, so the knight can walk through.
 // c = a closed chest. C means that chest is open.
 
 export const TILE_SIZE = 25;
@@ -89,6 +90,51 @@ const CLIMB = [
 
 export function createClimbRoom() {
   return buildLevel(CLIMB);
+}
+
+// Behind the stone door. Jump at the open climb door to come here.
+// A matching door on the right leads back after three chest-sword hits.
+const HALL = [
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "............................####",
+  "............................#DDD",
+  "............................#DDD",
+  "..............####..........#DDD",
+  "..............####..........#DDD",
+  "............................#DDD",
+  "################################",
+  "################################",
+];
+
+export function createHallRoom() {
+  return buildLevel(HALL);
+}
+
+// True after the chest sword has opened this room's stone door.
+export function doorIsOpen(level) {
+  return level.doorOpen === true;
+}
+
+// True when the knight's body overlaps the open door's own rectangle.
+export function insideDoorHitbox(level, box) {
+  if (!doorIsOpen(level) || !level.doorRect) {
+    return false;
+  }
+
+  const door = level.doorRect;
+  return box.x < door.x + door.width
+    && box.x + box.width > door.x
+    && box.y < door.y + door.height
+    && box.y + box.height > door.y;
 }
 
 // Above the stairs. The hole on the left drops back onto the highest step.
@@ -186,7 +232,21 @@ function buildLevel(source) {
     }
   }
 
-  return { rows, spawnX, spawnFeetY, enemies, doorShake: 0, doorShakeAge: 0 };
+  return {
+    rows,
+    spawnX,
+    spawnFeetY,
+    enemies,
+    doorShake: 0,
+    doorShakeAge: 0,
+    // How many chest-sword hits the door has taken. Three hits open it.
+    doorHits: 0,
+    // True while this swing is still touching the door, so one swing counts once.
+    doorAttackLatched: false,
+    // After the door opens, its tiles are gone and only this rect is drawn.
+    doorOpen: false,
+    doorRect: null,
+  };
 }
 
 // The chest and the stone cage above the first flyer. They vanish after the sword is taken and the knight leaves.
@@ -262,7 +322,99 @@ function cellAt(level, col, row) {
   return level.rows[row][col];
 }
 
-// A thin strip hugging the door. Normal stone blocks stay a full tile.
+function isDoorCell(cell) {
+  return cell === "D";
+}
+
+// True for a closed door tile, or for the empty space where an open door used to be.
+function isDoorSpace(level, col, row) {
+  if (isDoorCell(cellAt(level, col, row))) {
+    return true;
+  }
+  if (!level.doorOpen || !level.doorRect) {
+    return false;
+  }
+  const x = col * TILE_SIZE + TILE_SIZE / 2;
+  const y = row * TILE_SIZE + TILE_SIZE / 2;
+  const door = level.doorRect;
+  return x >= door.x
+    && x < door.x + door.width
+    && y >= door.y
+    && y < door.y + door.height;
+}
+
+// Clears the door body and its posts. Safe to call again if the door is already open.
+export function openStoneDoor(level) {
+  if (level.doorOpen) {
+    return;
+  }
+
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  const doorRows = [];
+
+  for (let row = 0; row < level.rows.length; row += 1) {
+    const mapRow = level.rows[row];
+    let rowHasDoor = false;
+    for (let col = 0; col < mapRow.length; col += 1) {
+      if (mapRow[col] !== "D") {
+        continue;
+      }
+      rowHasDoor = true;
+      const x = col * TILE_SIZE;
+      const y = row * TILE_SIZE;
+      if (x < left) {
+        left = x;
+      }
+      if (x + TILE_SIZE > right) {
+        right = x + TILE_SIZE;
+      }
+      if (y < top) {
+        top = y;
+      }
+      if (y + TILE_SIZE > bottom) {
+        bottom = y + TILE_SIZE;
+      }
+      // Delete the door body hitbox.
+      mapRow[col] = ".";
+    }
+    if (rowHasDoor) {
+      doorRows.push(row);
+    }
+  }
+
+  // Also delete the thin stone posts on the left or right of the door.
+  // Those frames were still solid and blocked the opening.
+  if (right > left) {
+    const colStart = Math.floor(left / TILE_SIZE);
+    const colEnd = Math.floor((right - 1) / TILE_SIZE);
+    for (const row of doorRows) {
+      const mapRow = level.rows[row];
+      const leftPost = colStart - 1;
+      const rightPost = colEnd + 1;
+      if (leftPost >= 0 && mapRow[leftPost] === "#") {
+        mapRow[leftPost] = ".";
+      }
+      if (rightPost < mapRow.length && mapRow[rightPost] === "#") {
+        mapRow[rightPost] = ".";
+      }
+    }
+
+    level.doorRect = {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+    };
+  }
+  level.doorOpen = true;
+  level.doorHits = DOOR_HITS_TO_OPEN;
+  level.doorShake = 0;
+}
+
+// A thin side post hugging the door. Stone above the door stays a full platform.
 function doorFrameRect(level, col, row) {
   if (cellAt(level, col, row) !== "#") {
     return null;
@@ -270,26 +422,14 @@ function doorFrameRect(level, col, row) {
 
   const x = col * TILE_SIZE;
   const y = row * TILE_SIZE;
-  const rightIsDoor = cellAt(level, col + 1, row) === "D";
-  const leftIsDoor = cellAt(level, col - 1, row) === "D";
-  const belowIsDoor = cellAt(level, col, row + 1) === "D";
-  const belowIsLeftPost = cellAt(level, col, row + 1) === "#" && cellAt(level, col + 1, row + 1) === "D";
-  const belowIsRightPost = cellAt(level, col, row + 1) === "#" && cellAt(level, col - 1, row + 1) === "D";
+  const rightIsDoor = isDoorSpace(level, col + 1, row);
+  const leftIsDoor = isDoorSpace(level, col - 1, row);
 
   if (rightIsDoor) {
     return { x: x + TILE_SIZE - FRAME, y, width: FRAME, height: TILE_SIZE };
   }
   if (leftIsDoor) {
     return { x, y, width: FRAME, height: TILE_SIZE };
-  }
-  if (belowIsDoor) {
-    return { x, y: y + TILE_SIZE - FRAME, width: TILE_SIZE, height: FRAME };
-  }
-  if (belowIsLeftPost) {
-    return { x: x + TILE_SIZE - FRAME, y: y + TILE_SIZE - FRAME, width: FRAME, height: FRAME };
-  }
-  if (belowIsRightPost) {
-    return { x, y: y + TILE_SIZE - FRAME, width: FRAME, height: FRAME };
   }
   return null;
 }
@@ -486,43 +626,75 @@ export function hitChest(level, attackBoxes) {
   }
 }
 
-const DOOR_SHAKE = 0.3;
+const DOOR_SHAKE = 0.45;
+const DOOR_HITS_TO_OPEN = 3;
 
-// A sword or wave that touches the door makes the door and its frame rattle.
-// It still rattles if the attack was already touching the door.
-export function hitDoor(level, attackBoxes, playerBox) {
-  const hitsDoor = (box) => {
-    if (!box) {
-      return false;
-    }
-    for (let row = 0; row < level.rows.length; row += 1) {
-      for (let col = 0; col < level.rows[row].length; col += 1) {
-        const cell = level.rows[row][col];
-        if (cell === "D") {
-          const doorTile = {
-            x: col * TILE_SIZE,
-            y: row * TILE_SIZE,
-            width: TILE_SIZE,
-            height: TILE_SIZE,
-          };
-          if (overlapsBox(doorTile, box)) {
-            return true;
-          }
-        }
-        const frame = doorFrameRect(level, col, row);
-        if (frame && overlapsBox(frame, box)) {
+// True when this solid tile is the door or its thin frame.
+// The slash uses this so the door does not bounce the knight away.
+export function tileBelongsToDoor(level, tile) {
+  const col = Math.floor((tile.x + 0.01) / TILE_SIZE);
+  const row = Math.floor((tile.y + 0.01) / TILE_SIZE);
+  if (cellAt(level, col, row) === "D") {
+    return true;
+  }
+  return doorFrameRect(level, col, row) !== null;
+}
+
+function hitsDoor(level, box) {
+  if (!box) {
+    return false;
+  }
+  for (let row = 0; row < level.rows.length; row += 1) {
+    for (let col = 0; col < level.rows[row].length; col += 1) {
+      const cell = level.rows[row][col];
+      if (cell === "D") {
+        const doorTile = {
+          x: col * TILE_SIZE,
+          y: row * TILE_SIZE,
+          width: TILE_SIZE,
+          height: TILE_SIZE,
+        };
+        if (overlapsBox(doorTile, box)) {
           return true;
         }
       }
+      const frame = doorFrameRect(level, col, row);
+      if (frame && overlapsBox(frame, box)) {
+        return true;
+      }
     }
-    return false;
-  };
-
-  const attackTouching = attackBoxes.some((box) => hitsDoor(box));
-  const playerTouching = playerBox && attackBoxes.some((box) => box) && hitsDoor(playerBox);
-  if (attackTouching || playerTouching) {
-    level.doorShake = DOOR_SHAKE;
   }
+  return false;
+}
+
+// A sword or wave that touches the door makes it rattle.
+// Only the chest sword counts toward opening, and one swing counts as one hit.
+export function hitDoor(level, attackBoxes, playerBox, goldSword) {
+  const swinging = attackBoxes.some((box) => box);
+  const attackTouching = attackBoxes.some((box) => hitsDoor(level, box));
+  const playerTouching = playerBox && swinging && hitsDoor(level, playerBox);
+  if (!attackTouching && !playerTouching) {
+    level.doorAttackLatched = false;
+    return false;
+  }
+
+  level.doorShake = DOOR_SHAKE;
+
+  // The old sword can shake the door, but only the chest sword can open it.
+  // Standing against the door while swinging also counts, so the hit is easy to land.
+  if (!goldSword || (!attackTouching && !playerTouching)) {
+    return false;
+  }
+  if (level.doorAttackLatched) {
+    return false;
+  }
+  level.doorAttackLatched = true;
+  level.doorHits += 1;
+  if (level.doorHits >= DOOR_HITS_TO_OPEN) {
+    openStoneDoor(level);
+    return true;
+  }
+  return false;
 }
 
 export function updateDoorShake(level, deltaTime) {
@@ -576,13 +748,43 @@ function drawChest(ctx, x, y, open) {
   ctx.fillRect(left + 19, top + 10, 3, 3);
 }
 
-function drawStoneDoor(ctx, x, y, width, height) {
+function drawDoorCracks(ctx, width, height, hits) {
+  if (hits <= 0) {
+    return;
+  }
+  // Bright cracks so each chest-sword hit is easy to see.
+  ctx.strokeStyle = "#ffe14a";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(width * 0.35, height * 0.15);
+  ctx.lineTo(width * 0.45, height * 0.45);
+  ctx.lineTo(width * 0.3, height * 0.7);
+  ctx.stroke();
+  if (hits >= 2) {
+    ctx.beginPath();
+    ctx.moveTo(width * 0.65, height * 0.2);
+    ctx.lineTo(width * 0.55, height * 0.5);
+    ctx.lineTo(width * 0.7, height * 0.8);
+    ctx.stroke();
+  }
+}
+
+function drawStoneDoor(ctx, x, y, width, height, open, hits) {
   ctx.save();
   ctx.translate(x, y);
 
+  // A thin post on the side. No block on top of the door.
   ctx.fillStyle = "#2d333b";
-  ctx.fillRect(0, -FRAME, width + FRAME, FRAME);
   ctx.fillRect(width, 0, FRAME, height);
+
+  if (open) {
+    // A dark hole where the door used to be.
+    ctx.fillStyle = "#010409";
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = "#161b22";
   ctx.fillRect(0, 0, width, 5);
@@ -612,6 +814,7 @@ function drawStoneDoor(ctx, x, y, width, height) {
   ctx.beginPath();
   ctx.arc(cx, cy, 3, 0, Math.PI * 2);
   ctx.fill();
+  drawDoorCracks(ctx, width, height, hits);
   ctx.restore();
 }
 
@@ -644,6 +847,18 @@ function drawSpike(ctx, x, y, pointingDown) {
 }
 
 export function drawLevel(ctx, level) {
+  if (level.doorOpen && level.doorRect) {
+    drawStoneDoor(
+      ctx,
+      level.doorRect.x,
+      level.doorRect.y,
+      level.doorRect.width,
+      level.doorRect.height,
+      true,
+      level.doorHits,
+    );
+  }
+
   for (let row = 0; row < level.rows.length; row += 1) {
     for (let col = 0; col < level.rows[row].length; col += 1) {
       if (level.rows[row][col] === "^") {
@@ -672,9 +887,17 @@ export function drawLevel(ctx, level) {
             height += 1;
           }
           const wobble = level.doorShake > 0
-            ? Math.sin(level.doorShakeAge * 40) * 3 * (level.doorShake / DOOR_SHAKE)
+            ? Math.sin(level.doorShakeAge * 50) * 6 * (level.doorShake / DOOR_SHAKE)
             : 0;
-          drawStoneDoor(ctx, col * TILE_SIZE + wobble, row * TILE_SIZE, width * TILE_SIZE, height * TILE_SIZE);
+          drawStoneDoor(
+            ctx,
+            col * TILE_SIZE + wobble,
+            row * TILE_SIZE,
+            width * TILE_SIZE,
+            height * TILE_SIZE,
+            false,
+            level.doorHits,
+          );
         }
         continue;
       }

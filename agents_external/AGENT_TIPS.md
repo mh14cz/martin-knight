@@ -154,14 +154,19 @@ Changing one of these means changing all of its copies.
 ## 5. Room layout
 
 ```
-              upperRoom --right--> rightRoom
-                ^   |                 |
-        top edge|   | floor hole      | open trap door
-                |   v                 v
-climbRoom <--left-- cave --right--> blankRoom
+hallRoom <--left through open door-- climbRoom <--left-- cave --right--> blankRoom
+                                          ^   |
+                                  top edge|   | floor hole
+                                          |   v
+                                       upperRoom --right--> rightRoom
+                                                              |
+                                                     open trap door
+                                                              v
+                                                            cave
 ```
 
 - `rightRoom` going left returns to `upperRoom`. The trap door drops into the chest box at the top of the cave, which is the only way to reach the chest.
+- Each stone door must be opened with 3 chest-sword hits. Opening clears the `D` tiles to air (`doorOpen` + `doorRect`) and also opens the matching door in the linked room. Touching `doorRect` and pressing jump travels to the linked room.
 - Screen edges with no neighbor act as walls (`keepInsideScreen`).
 - The chain is one `if / else if`, so only one room change happens per frame and the order of the branches matters.
 - Entering a room respawns its enemies at full health.
