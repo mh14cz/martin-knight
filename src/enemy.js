@@ -1,4 +1,4 @@
-import { tilesTouching } from "./level.js?v=139";
+import { tilesTouching } from "./level.js?v=166";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -24,11 +24,21 @@ export function respawnEnemy(enemy) {
   enemy.x = enemy.homeX;
   enemy.y = enemy.homeY;
   enemy.health = enemy.maxHealth;
-  enemy.vx = enemy.kind === "flyer" || enemy.kind === "hopper" ? 0 : BUG_SPEED;
+  enemy.vx = enemy.kind === "flyer" || enemy.kind === "hopper" || enemy.kind === "boss" ? 0 : BUG_SPEED;
   enemy.facing = 1;
   enemy.bounceTimer = 0;
   enemy.hitTimer = 0;
   enemy.returning = false;
+  if (enemy.kind === "boss") {
+    enemy.standing = false;
+    enemy.rise = 0;
+    enemy.pacing = false;
+    enemy.walkTime = 0;
+    enemy.shuffleTimer = 0;
+    enemy.vx = 0;
+    enemy.x = enemy.seatX;
+    enemy.y = enemy.seatY - enemy.height;
+  }
   if (enemy.kind === "hopper") {
     enemy.vy = 0;
     enemy.onGround = true;
@@ -111,7 +121,12 @@ function turn(bug, direction) {
 
 export function bugTouches(bug, playerBox) {
   return overlaps(
-    { x: bug.x, y: bug.y, width: BUG_WIDTH, height: BUG_HEIGHT },
+    {
+      x: bug.x,
+      y: bug.y,
+      width: bug.width || BUG_WIDTH,
+      height: bug.height || BUG_HEIGHT,
+    },
     playerBox
   );
 }
@@ -248,7 +263,8 @@ export function drawEnemyHealth(ctx, enemy) {
   const pip = 6;
   const gap = 2;
   const total = enemy.maxHealth * pip + (enemy.maxHealth - 1) * gap;
-  let x = enemy.x + BUG_WIDTH / 2 - total / 2;
+  const bodyWidth = enemy.width || BUG_WIDTH;
+  let x = enemy.x + bodyWidth / 2 - total / 2;
   const y = enemy.y - 8;
 
   for (let i = 0; i < enemy.maxHealth; i += 1) {
@@ -478,6 +494,227 @@ export function drawHopper(ctx, hopper) {
   ctx.fillRect(3, -3, 3, 3);
 
   ctx.restore();
+}
+
+const BOSS_WIDTH = 60;
+const BOSS_HEIGHT = 87;
+const BOSS_SCALE = 1.5;
+
+// Sir Ironcrest sits on the throne. He is bigger than the other enemies.
+export function createBoss(startX, seatY) {
+  return {
+    kind: "boss",
+    area: "hall",
+    x: startX,
+    y: seatY - BOSS_HEIGHT,
+    homeX: startX,
+    homeY: seatY - BOSS_HEIGHT,
+    width: BOSS_WIDTH,
+    height: BOSS_HEIGHT,
+    facing: 1,
+    vx: 0,
+    bounceTimer: 0,
+    health: 10,
+    maxHealth: 10,
+    hitTimer: 0,
+    returning: false,
+    standing: false,
+    rise: 0,
+    pacing: false,
+    walkTime: 0,
+    shuffleTimer: 0,
+    seatX: startX,
+    seatY: seatY,
+  };
+}
+
+const STAND_TIME = 0.45;
+const PACE_SPEED = 70;
+const PACE_LEFT = 132;
+const PACE_RIGHT = 300;
+const CLOSE_GAP = 80;
+const PLAYER_WIDTH = 22;
+
+// After the knight walks past the first third, the boss rises out of the chair.
+export function updateBoss(boss, playerX, roomWidth, deltaTime) {
+  if (boss.health <= 0) {
+    return;
+  }
+  // The knight enters from the right door, so the first third is the right side.
+  if (!boss.standing && playerX < roomWidth * 2 / 3) {
+    boss.standing = true;
+    boss.rise = 0;
+    // Keep facing the same way he faced in the chair.
+  }
+  if (!boss.standing) {
+    return;
+  }
+  if (boss.rise < STAND_TIME) {
+    boss.rise = Math.min(STAND_TIME, boss.rise + deltaTime);
+    const t = boss.rise / STAND_TIME;
+    const ease = t * t * (3 - 2 * t);
+    const feet = boss.seatY + (400 - boss.seatY) * ease;
+    boss.x = boss.seatX + (132 - boss.seatX) * ease;
+    boss.y = feet - boss.height;
+    return;
+  }
+
+  // Once he is up, he shuffles in short random steps.
+  // He keeps looking the same way, toward the right.
+  if (!boss.pacing) {
+    boss.pacing = true;
+    pickShuffle(boss, playerX);
+  }
+  boss.facing = 1;
+  const close = playerIsClose(boss, playerX);
+  // As soon as the knight is close, start a step away from him.
+  if (close && Math.sign(boss.vx) !== Math.sign(awayFromPlayer(boss, playerX))) {
+    pickShuffle(boss, playerX);
+  }
+  boss.shuffleTimer -= deltaTime;
+  if (boss.vx !== 0) {
+    boss.walkTime += deltaTime;
+  }
+  boss.x += boss.vx * deltaTime;
+  boss.y = 400 - boss.height;
+  let hitEdge = false;
+  if (boss.x > PACE_RIGHT) {
+    boss.x = PACE_RIGHT;
+    hitEdge = true;
+  } else if (boss.x < PACE_LEFT) {
+    boss.x = PACE_LEFT;
+    hitEdge = true;
+  }
+  if (hitEdge && close) {
+    // He cannot shuffle through the edge, so he stops there.
+    boss.vx = 0;
+    boss.shuffleTimer = 0.16;
+  } else if (hitEdge) {
+    // At the edge, step back toward the middle so he does not stick there.
+    boss.vx = boss.x <= PACE_LEFT ? PACE_SPEED : -PACE_SPEED;
+    boss.shuffleTimer = 0.22 + Math.random() * 0.4;
+  } else if (boss.shuffleTimer <= 0) {
+    pickShuffle(boss, playerX);
+  }
+}
+
+function playerIsClose(boss, playerX) {
+  const bossRight = boss.x + boss.width;
+  const playerRight = playerX + PLAYER_WIDTH;
+  let gap = 0;
+  if (playerX >= bossRight) {
+    gap = playerX - bossRight;
+  } else if (playerRight <= boss.x) {
+    gap = boss.x - playerRight;
+  }
+  return gap < CLOSE_GAP;
+}
+
+function awayFromPlayer(boss, playerX) {
+  const playerCenter = playerX + PLAYER_WIDTH / 2;
+  const bossCenter = boss.x + boss.width / 2;
+  return playerCenter < bossCenter ? PACE_SPEED : -PACE_SPEED;
+}
+
+// Pick a short step. If the knight is close, the step goes away from him.
+function pickShuffle(boss, playerX) {
+  if (playerIsClose(boss, playerX)) {
+    boss.vx = awayFromPlayer(boss, playerX);
+    boss.shuffleTimer = 0.16 + Math.random() * 0.18;
+    return;
+  }
+  const roll = Math.random();
+  if (roll < 0.22) {
+    boss.vx = 0;
+    boss.shuffleTimer = 0.18 + Math.random() * 0.28;
+    return;
+  }
+  boss.vx = roll < 0.61 ? PACE_SPEED : -PACE_SPEED;
+  boss.shuffleTimer = 0.22 + Math.random() * 0.4;
+}
+
+export function drawBoss(ctx, boss) {
+  ctx.save();
+  ctx.translate(boss.x + boss.width / 2, boss.y + boss.height);
+  ctx.scale(boss.facing * BOSS_SCALE, BOSS_SCALE);
+  // Lean forward at the start of the stand-up, then straighten.
+  const rise = boss.standing ? Math.min(1, boss.rise / STAND_TIME) : 0;
+  if (rise > 0 && rise < 1) {
+    ctx.rotate((1 - rise) * 0.35);
+  }
+
+  // A long red cape, like a medieval lord.
+  ctx.fillStyle = "#6e1b28";
+  ctx.fillRect(-20, -48, 14, 40);
+  ctx.fillStyle = "#a32030";
+  ctx.fillRect(-18, -46, 4, 34);
+
+  // Both legs reach the floor, and each one has a foot.
+  const stand = boss.standing ? Math.min(1, boss.rise / STAND_TIME) : 0;
+  const bend = 1 - stand;
+  // While he paces, the legs swing so the walk is easy to see.
+  const step = boss.pacing ? Math.sin(boss.walkTime * 10) * 3 : 0;
+  const backX = -12 + bend * 6 - step;
+  const frontX = 4 + bend * 10 + step;
+  ctx.fillStyle = "#3d4652";
+  ctx.fillRect(backX, -22, 10, 22);
+  ctx.fillRect(frontX, -22, 10, 22);
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(backX, -4, 10, 3);
+  ctx.fillRect(frontX, -4, 10, 3);
+
+  // Steel breastplate with gold edges.
+  ctx.fillStyle = "#484f58";
+  ctx.fillRect(-14, -44, 28, 28);
+  ctx.fillStyle = "#6e7681";
+  ctx.fillRect(-11, -41, 22, 18);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(-14, -44, 28, 3);
+  ctx.fillRect(-14, -20, 28, 3);
+  ctx.fillRect(-2, -40, 4, 18);
+
+  // Wide shoulder plates.
+  ctx.fillStyle = "#3d4652";
+  ctx.fillRect(-20, -46, 10, 10);
+  ctx.fillRect(10, -46, 12, 10);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(-20, -46, 10, 2);
+  ctx.fillRect(10, -46, 12, 2);
+
+  // Knight helmet with a visor slit.
+  ctx.fillStyle = "#6e7681";
+  ctx.fillRect(-10, -60, 20, 18);
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(-10, -60, 20, 3);
+  ctx.fillStyle = "#1a100c";
+  ctx.fillRect(-6, -52, 14, 3);
+  ctx.fillStyle = "#c43b3b";
+  ctx.fillRect(2, -52, 3, 3);
+
+  // Red plume on top of the helmet.
+  ctx.fillStyle = "#a32030";
+  ctx.fillRect(-3, -68, 6, 9);
+  ctx.fillRect(1, -72, 8, 6);
+
+  // The hand holds the grip. The blade stays above the gold guard.
+  ctx.fillStyle = "#e6edf3";
+  ctx.fillRect(17, -54, 3, 24);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(12, -31, 13, 3);
+  ctx.fillStyle = "#8a5a2b";
+  ctx.fillRect(16, -28, 5, 12);
+  ctx.fillStyle = "#6e7681";
+  ctx.fillRect(13, -26, 11, 8);
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(13, -26, 11, 2);
+
+  ctx.restore();
+
+  ctx.fillStyle = "#e6edf3";
+  ctx.font = "11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Sir Ironcrest", boss.x + boss.width / 2, boss.y - 48);
+  ctx.textAlign = "left";
 }
 
 // How long a white ring sits on each enemy before the lightning hits.

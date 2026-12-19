@@ -6,6 +6,7 @@ let swordWasHeld = false;
 let waveWasHeld = false;
 let respawnWasHeld = false;
 let dashWasHeld = false;
+let betterSwordWasHeld = false;
 let mouseDown = false;
 let rightMouseDown = false;
 let rightMouseWasDown = false;
@@ -56,6 +57,7 @@ function releaseControls() {
   waveWasHeld = false;
   respawnWasHeld = false;
   dashWasHeld = false;
+  betterSwordWasHeld = false;
   rightMouseWasDown = false;
 }
 
@@ -114,6 +116,14 @@ export function respawnJustPressed() {
   const heldNow = held.has("KeyQ");
   const pressed = heldNow && !respawnWasHeld;
   respawnWasHeld = heldNow;
+  return pressed;
+}
+
+// True only on the frame the 1 key goes down.
+export function betterSwordJustPressed() {
+  const heldNow = held.has("Digit1") || held.has("Numpad1");
+  const pressed = heldNow && !betterSwordWasHeld;
+  betterSwordWasHeld = heldNow;
   return pressed;
 }
 

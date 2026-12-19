@@ -11,6 +11,7 @@
 // D = a big stone door. It is solid.
 // After three chest-sword hits the door tiles become empty air, so the knight can walk through.
 // c = a closed chest. C means that chest is open.
+// R = a big throne. It is solid.
 
 export const TILE_SIZE = 25;
 
@@ -94,6 +95,7 @@ export function createClimbRoom() {
 
 // Behind the stone door. Jump at the open climb door to come here.
 // A matching door on the right leads back after three chest-sword hits.
+// A big throne sits on the left, across from the door.
 const HALL = [
   "................................",
   "................................",
@@ -106,11 +108,11 @@ const HALL = [
   "................................",
   "................................",
   "............................####",
-  "............................#DDD",
-  "............................#DDD",
-  "..............####..........#DDD",
-  "..............####..........#DDD",
-  "............................#DDD",
+  "RRRRR.......................#DDD",
+  "RRRRR.......................#DDD",
+  "RRRRR.......................#DDD",
+  "RRRRR.......................#DDD",
+  "RRRRR.......................#DDD",
   "################################",
   "################################",
 ];
@@ -309,7 +311,7 @@ function isSolid(level, col, row) {
   if (col >= line.length) {
     return false;
   }
-  return line[col] === "#" || line[col] === "T" || line[col] === "D";
+  return line[col] === "#" || line[col] === "T" || line[col] === "D" || line[col] === "R";
 }
 
 // The stone frame around a door is thinner than a whole block.
@@ -445,6 +447,10 @@ export function tilesTouching(level, box) {
       if (!isSolid(level, col, row)) {
         continue;
       }
+      // The throne is only solid where the stone is drawn, so the knight can reach the seat.
+      if (cellAt(level, col, row) === "R") {
+        continue;
+      }
       const frame = doorFrameRect(level, col, row);
       tiles.push(frame || {
         x: col * TILE_SIZE,
@@ -455,7 +461,39 @@ export function tilesTouching(level, box) {
     }
   }
 
+  const throne = throneCollision(level);
+  if (throne) {
+    for (const piece of throne) {
+      if (overlapsBox(box, piece)) {
+        tiles.push(piece);
+      }
+    }
+  }
+
   return tiles;
+}
+
+// Solid parts of the throne: the tall back and the base. The seat stays open.
+function throneCollision(level) {
+  for (let row = 0; row < level.rows.length; row += 1) {
+    for (let col = 0; col < level.rows[row].length; col += 1) {
+      if (level.rows[row][col] !== "R") {
+        continue;
+      }
+      const above = row > 0 && level.rows[row - 1][col] === "R";
+      const left = col > 0 && level.rows[row][col - 1] === "R";
+      if (above || left) {
+        continue;
+      }
+      const x = col * TILE_SIZE;
+      const y = row * TILE_SIZE;
+      return [
+        { x: x + 6, y, width: 42, height: 105 },
+        { x, y: y + 105, width: 125, height: 20 },
+      ];
+    }
+  }
+  return null;
 }
 
 export function touchesSpike(level, box) {
@@ -769,13 +807,32 @@ function drawDoorCracks(ctx, width, height, hits) {
   }
 }
 
-function drawStoneDoor(ctx, x, y, width, height, open, hits) {
+// The post sits on the inner side, so a left door and a right door match.
+function doorPostOnLeft(level) {
+  if (level.doorOpen && level.doorRect) {
+    return level.doorRect.x > 0;
+  }
+  for (let row = 0; row < level.rows.length; row += 1) {
+    for (let col = 0; col < level.rows[row].length; col += 1) {
+      if (level.rows[row][col] === "D") {
+        return col > 0;
+      }
+    }
+  }
+  return false;
+}
+
+function drawStoneDoor(ctx, x, y, width, height, open, hits, postOnLeft) {
   ctx.save();
   ctx.translate(x, y);
 
-  // A thin post on the side. No block on top of the door.
+  // A thin post on the inner side. No block on top of the door.
   ctx.fillStyle = "#2d333b";
-  ctx.fillRect(width, 0, FRAME, height);
+  if (postOnLeft) {
+    ctx.fillRect(-FRAME, 0, FRAME, height);
+  } else {
+    ctx.fillRect(width, 0, FRAME, height);
+  }
 
   if (open) {
     // A dark hole where the door used to be.
@@ -818,6 +875,75 @@ function drawStoneDoor(ctx, x, y, width, height, open, hits) {
   ctx.restore();
 }
 
+// A big stone throne. The knight cannot walk through it.
+// The tall back is on the left, so the seat faces right.
+function drawThrone(ctx, x, y, width, height) {
+  const baseY = y + height - 20;
+
+  // Wide base, so the solid throne matches the picture.
+  ctx.fillStyle = "#161b22";
+  ctx.fillRect(x, baseY, width, 20);
+  ctx.fillStyle = "#2d333b";
+  ctx.fillRect(x + 3, baseY + 3, width - 6, 14);
+
+  // Tall back on the left, with a point on top. The boss sits against this.
+  ctx.fillStyle = "#2d333b";
+  ctx.fillRect(x + 4, y + 16, 40, baseY - y - 16);
+  ctx.fillRect(x + 12, y + 4, 24, 16);
+  ctx.fillRect(x + 18, y, 12, 10);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(x + 4, y + 28, 40, 5);
+  ctx.fillRect(x + 20, y + 8, 8, 8);
+
+  // The seat is behind him. The near arm is drawn later, in front of his legs.
+  ctx.fillStyle = "#3d4652";
+  ctx.fillRect(x + 40, y + 78, 78, 22);
+  ctx.fillStyle = "#484f58";
+  ctx.fillRect(x + 40, y + 78, 78, 4);
+
+  drawThroneSeat(ctx, x, y, width, height);
+}
+
+// The near arm and the front of the seat. Drawn after the boss so he sits inside the chair.
+function drawThroneSeat(ctx, x, y, width, height) {
+  const baseY = y + height - 20;
+  // Thick arm across the front of his lap.
+  ctx.fillStyle = "#2d333b";
+  ctx.fillRect(x + 42, y + 62, 70, 18);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(x + 42, y + 62, 70, 3);
+  // Front corner of the chair, so his legs sit behind it.
+  ctx.fillStyle = "#3d4652";
+  ctx.fillRect(x + 96, y + 78, 22, baseY - y - 78);
+  ctx.fillStyle = "#484f58";
+  ctx.fillRect(x + 96, y + 78, 22, 3);
+}
+
+export function drawThroneFront(ctx, level) {
+  for (let row = 0; row < level.rows.length; row += 1) {
+    for (let col = 0; col < level.rows[row].length; col += 1) {
+      if (level.rows[row][col] !== "R") {
+        continue;
+      }
+      const above = row > 0 && level.rows[row - 1][col] === "R";
+      const left = col > 0 && level.rows[row][col - 1] === "R";
+      if (above || left) {
+        continue;
+      }
+      let width = 0;
+      while (col + width < level.rows[row].length && level.rows[row][col + width] === "R") {
+        width += 1;
+      }
+      let height = 0;
+      while (row + height < level.rows.length && level.rows[row + height][col] === "R") {
+        height += 1;
+      }
+      drawThroneSeat(ctx, col * TILE_SIZE, row * TILE_SIZE, width * TILE_SIZE, height * TILE_SIZE);
+      return;
+    }
+  }
+}
+
 function drawTrapDoor(ctx, x, y, open) {
   if (open) {
     ctx.fillStyle = "#010409";
@@ -856,6 +982,7 @@ export function drawLevel(ctx, level) {
       level.doorRect.height,
       true,
       level.doorHits,
+      doorPostOnLeft(level),
     );
   }
 
@@ -897,7 +1024,24 @@ export function drawLevel(ctx, level) {
             height * TILE_SIZE,
             false,
             level.doorHits,
+            doorPostOnLeft(level),
           );
+        }
+        continue;
+      }
+      if (level.rows[row][col] === "R") {
+        const above = row > 0 && level.rows[row - 1][col] === "R";
+        const left = col > 0 && level.rows[row][col - 1] === "R";
+        if (!above && !left) {
+          let width = 0;
+          while (col + width < level.rows[row].length && level.rows[row][col + width] === "R") {
+            width += 1;
+          }
+          let height = 0;
+          while (row + height < level.rows.length && level.rows[row + height][col] === "R") {
+            height += 1;
+          }
+          drawThrone(ctx, col * TILE_SIZE, row * TILE_SIZE, width * TILE_SIZE, height * TILE_SIZE);
         }
         continue;
       }

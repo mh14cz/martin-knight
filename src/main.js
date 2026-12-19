@@ -1,8 +1,8 @@
-import { bounceBug, bugTouches, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBug, updateExplosions, updateFlyer, updateHopper, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=139";
-import { createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=139";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=139";
-import { isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=139";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=139";
+import { bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=166";
+import { createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=166";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=166";
+import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=166";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=166";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -40,7 +40,9 @@ for (const spot of blankRoom.enemies) {
     blankFlyers.push(flyer);
   }
 }
-const foes = bugs.concat(flyers, hoppers, blankFlyers);
+// Sir Ironcrest sits in the throne, against the tall back.
+const boss = createBoss(28, 378);
+const foes = bugs.concat(flyers, hoppers, blankFlyers, [boss]);
 let lightningBolts = [];
 let lightningTimer = 0;
 let lightningMark = null;
@@ -51,19 +53,34 @@ let mouseHold = 0;
 let sawMouseHold = false;
 const BALL_SPEED = 480;
 
+function foeIsHere(bug) {
+  if (bug.area === "blank") {
+    return room === blankRoom;
+  }
+  if (bug.area === "hall") {
+    return room === hallRoom;
+  }
+  return room === cave;
+}
+
+function foeCenter(bug) {
+  return {
+    x: bug.x + (bug.width || 22) / 2,
+    y: bug.y + (bug.height || 16) / 2,
+  };
+}
+
 function foesHere() {
-  return foes.filter((bug) => {
-    const inThisRoom = bug.area === "blank" ? room === blankRoom : room === cave;
-    return inThisRoom && bug.health > 0;
-  });
+  return foes.filter((bug) => foeIsHere(bug) && bug.health > 0);
 }
 
 function nearestFoe(fromX, fromY) {
   let nearest = null;
   let best = Infinity;
   for (const bug of foesHere()) {
-    const dx = bug.x + 11 - fromX;
-    const dy = bug.y + 8 - fromY;
+    const center = foeCenter(bug);
+    const dx = center.x - fromX;
+    const dy = center.y - fromY;
     const dist = dx * dx + dy * dy;
     if (dist < best) {
       best = dist;
@@ -91,7 +108,8 @@ function drawLightning() {
       if (bug.health <= 0) {
         continue;
       }
-      drawLightningMark(ctx, bug.x + 11, bug.y + 8, lightningMark.time);
+      const center = foeCenter(bug);
+      drawLightningMark(ctx, center.x, center.y, lightningMark.time);
     }
   }
   if (lightningTimer <= 0) {
@@ -158,6 +176,11 @@ function frame(now) {
     for (const foe of foes) {
       respawnEnemy(foe);
     }
+  }
+
+  // A shortcut for testing: 1 gives the chest sword right away.
+  if (betterSwordJustPressed()) {
+    player.goldSword = true;
   }
 
   // Touching an open door and pressing jump enters the linked room.
@@ -235,8 +258,7 @@ function frame(now) {
       removeChestCage(cave);
     }
     for (const foe of foes) {
-      const home = foe.area === "blank" ? blankRoom : cave;
-      if (home === room) {
+      if (foeIsHere(foe)) {
         respawnEnemy(foe);
       }
     }
@@ -272,6 +294,9 @@ function frame(now) {
       }
     }
   }
+  if (room === hallRoom && boss.health > 0) {
+    updateBoss(boss, player.x, canvas.width, deltaTime);
+  }
   updateExplosions(deltaTime);
 
   if (lightningTimer > 0) {
@@ -292,7 +317,7 @@ function frame(now) {
       lightningBolts = [];
       lightningTimer = 0.16;
       for (const bug of lightningMark.targets) {
-        const stillHere = bug.health > 0 && (bug.area === "blank" ? room === blankRoom : room === cave);
+        const stillHere = bug.health > 0 && foeIsHere(bug);
         if (!stillHere) {
           continue;
         }
@@ -300,9 +325,10 @@ function frame(now) {
         if (bug.kind === "flyer" && bug.health > 0) {
           hitFlyer(bug);
         }
-        lightningBolts.push(makeLightning(bug.x + 11, bug.y + 8));
+        const center = foeCenter(bug);
+        lightningBolts.push(makeLightning(center.x, center.y));
         if (bug.health <= 0) {
-          explodeAt(bug.x + 11, bug.y + 8);
+          explodeAt(center.x, center.y);
         }
       }
       lightningMark = null;
@@ -335,7 +361,7 @@ function frame(now) {
     ballCharge.time -= deltaTime;
     if (ballCharge.time <= 0) {
       const target = ballCharge.target;
-      const stillHere = target.health > 0 && (target.area === "blank" ? room === blankRoom : room === cave);
+      const stillHere = target.health > 0 && foeIsHere(target);
       if (stillHere) {
         soulBall = { x: ballCharge.x, y: ballCharge.y, target };
       }
@@ -344,12 +370,13 @@ function frame(now) {
   }
   if (soulBall) {
     const target = soulBall.target;
-    const stillHere = target.health > 0 && (target.area === "blank" ? room === blankRoom : room === cave);
+    const stillHere = target.health > 0 && foeIsHere(target);
     if (!stillHere) {
       soulBall = null;
     } else {
-      const tx = target.x + 11;
-      const ty = target.y + 8;
+      const center = foeCenter(target);
+      const tx = center.x;
+      const ty = center.y;
       const dx = tx - soulBall.x;
       const dy = ty - soulBall.y;
       const dist = Math.hypot(dx, dy);
@@ -417,8 +444,7 @@ function frame(now) {
     }
   }
   for (const bug of foes) {
-    const inThisRoom = bug.area === "blank" ? room === blankRoom : room === cave;
-    if (!inThisRoom || bug.health <= 0) {
+    if (!foeIsHere(bug) || bug.health <= 0) {
       continue;
     }
 
@@ -435,7 +461,8 @@ function frame(now) {
       bug.health -= player.goldSword ? 2 : 1;
       chargeSpecial(player);
       if (bug.health <= 0) {
-        explodeAt(bug.x + 11, bug.y + 8);
+        const center = foeCenter(bug);
+        explodeAt(center.x, center.y);
       }
     }
     if (slashHit) {
@@ -444,7 +471,7 @@ function frame(now) {
     if (waveHit) {
       player.waveHasHit = true;
       // A side attack still pushes the walking bug. A downward hit only bounces the knight.
-      if (!player.waveDown && bug.kind !== "flyer" && bug.kind !== "hopper" && bug.health > 0) {
+      if (!player.waveDown && bug.kind !== "flyer" && bug.kind !== "hopper" && bug.kind !== "boss" && bug.health > 0) {
         bounceBug(bug, player.facing);
       }
     }
@@ -465,6 +492,10 @@ function frame(now) {
   }
 
   drawCave();
+  // Sitting, the boss is behind the chair. Standing, he is drawn later, in front.
+  if (room === hallRoom && boss.health > 0 && !boss.standing) {
+    drawBoss(ctx, boss);
+  }
   drawLevel(ctx, room);
   if (room === cave) {
     for (const bug of bugs) {
@@ -497,6 +528,12 @@ function frame(now) {
       drawFlyer(ctx, flyer);
       drawEnemyHealth(ctx, flyer);
     }
+  }
+  if (room === hallRoom && boss.health > 0) {
+    if (boss.standing) {
+      drawBoss(ctx, boss);
+    }
+    drawEnemyHealth(ctx, boss);
   }
   // Blink for a moment after a hit so the touch is easy to see.
   const blinking = player.hurtTimer > 0 && Math.floor(player.hurtTimer * 10) % 2 === 0;
