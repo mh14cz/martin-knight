@@ -1,4 +1,4 @@
-import { tilesTouching } from "./level.js?v=166";
+import { tilesTouching } from "./level.js?v=177";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -35,6 +35,13 @@ export function respawnEnemy(enemy) {
     enemy.pacing = false;
     enemy.walkTime = 0;
     enemy.shuffleTimer = 0;
+    enemy.swingTimer = 0;
+    enemy.swingCooldown = 0;
+    enemy.swingHasHit = false;
+    enemy.chargeTimer = 0;
+    enemy.shotCooldown = 0;
+    enemy.shot = null;
+    enemy.throwTimer = 0;
     enemy.vx = 0;
     enemy.x = enemy.seatX;
     enemy.y = enemy.seatY - enemy.height;
@@ -523,6 +530,13 @@ export function createBoss(startX, seatY) {
     pacing: false,
     walkTime: 0,
     shuffleTimer: 0,
+    swingTimer: 0,
+    swingCooldown: 0,
+    swingHasHit: false,
+    chargeTimer: 0,
+    shotCooldown: 0,
+    shot: null,
+    throwTimer: 0,
     seatX: startX,
     seatY: seatY,
   };
@@ -534,17 +548,27 @@ const PACE_LEFT = 132;
 const PACE_RIGHT = 300;
 const CLOSE_GAP = 80;
 const PLAYER_WIDTH = 22;
+const SWING_TIME = 0.28;
+const SWING_COOLDOWN = 0.75;
+const FAR_GAP = 150;
+const CHARGE_TIME = 0.55;
+const SHOT_SPEED = 300;
+const SHOT_COOLDOWN = 1.1;
+const THROW_TIME = 0.2;
 
 // After the knight walks past the first third, the boss rises out of the chair.
-export function updateBoss(boss, playerX, roomWidth, deltaTime) {
+export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) {
   if (boss.health <= 0) {
+    boss.shot = null;
+    boss.chargeTimer = 0;
     return;
   }
+  // Always look toward the knight, even while sitting.
+  facePlayer(boss, playerX);
   // The knight enters from the right door, so the first third is the right side.
   if (!boss.standing && playerX < roomWidth * 2 / 3) {
     boss.standing = true;
     boss.rise = 0;
-    // Keep facing the same way he faced in the chair.
   }
   if (!boss.standing) {
     return;
@@ -556,19 +580,58 @@ export function updateBoss(boss, playerX, roomWidth, deltaTime) {
     const feet = boss.seatY + (400 - boss.seatY) * ease;
     boss.x = boss.seatX + (132 - boss.seatX) * ease;
     boss.y = feet - boss.height;
+    facePlayer(boss, playerX);
     return;
   }
 
   // Once he is up, he shuffles in short random steps.
-  // He keeps looking the same way, toward the right.
   if (!boss.pacing) {
     boss.pacing = true;
     pickShuffle(boss, playerX);
   }
-  boss.facing = 1;
   const close = playerIsClose(boss, playerX);
-  // As soon as the knight is close, start a step away from him.
-  if (close && Math.sign(boss.vx) !== Math.sign(awayFromPlayer(boss, playerX))) {
+  const far = playerIsFar(boss, playerX);
+  if (boss.swingCooldown > 0) {
+    boss.swingCooldown -= deltaTime;
+  }
+  if (boss.shotCooldown > 0) {
+    boss.shotCooldown -= deltaTime;
+  }
+  if (boss.throwTimer > 0) {
+    boss.throwTimer -= deltaTime;
+  }
+  // Far away, he stands still and charges a long shot.
+  if (boss.chargeTimer > 0) {
+    boss.vx = 0;
+    if (close) {
+      boss.chargeTimer = 0;
+    } else {
+      boss.chargeTimer -= deltaTime;
+      if (boss.chargeTimer <= 0) {
+        boss.chargeTimer = 0;
+        fireBossShot(boss, playerX, playerY);
+        boss.throwTimer = THROW_TIME;
+        boss.shotCooldown = SHOT_COOLDOWN;
+      }
+    }
+  } else if (far && boss.swingTimer <= 0 && boss.shotCooldown <= 0 && !boss.shot) {
+    boss.chargeTimer = CHARGE_TIME;
+    boss.vx = 0;
+  }
+  // Close to the knight, he swings. He stands still for that short swing.
+  if (boss.swingTimer > 0) {
+    boss.swingTimer -= deltaTime;
+    boss.vx = 0;
+    if (boss.swingTimer <= 0) {
+      boss.swingTimer = 0;
+      boss.swingCooldown = SWING_COOLDOWN;
+    }
+  } else if (close && boss.swingCooldown <= 0) {
+    boss.swingTimer = SWING_TIME;
+    boss.swingHasHit = false;
+    boss.vx = 0;
+  } else if (close && Math.sign(boss.vx) !== Math.sign(awayFromPlayer(boss, playerX))) {
+    // As soon as the knight is close, start a step away from him.
     pickShuffle(boss, playerX);
   }
   boss.shuffleTimer -= deltaTime;
@@ -593,8 +656,178 @@ export function updateBoss(boss, playerX, roomWidth, deltaTime) {
     // At the edge, step back toward the middle so he does not stick there.
     boss.vx = boss.x <= PACE_LEFT ? PACE_SPEED : -PACE_SPEED;
     boss.shuffleTimer = 0.22 + Math.random() * 0.4;
-  } else if (boss.shuffleTimer <= 0) {
+  } else if (boss.swingTimer <= 0 && boss.chargeTimer <= 0 && boss.shuffleTimer <= 0) {
     pickShuffle(boss, playerX);
+  }
+  if (boss.chargeTimer > 0) {
+    boss.vx = 0;
+  }
+  facePlayer(boss, playerX);
+  updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime);
+}
+
+function playerIsFar(boss, playerX) {
+  const bossRight = boss.x + boss.width;
+  const playerRight = playerX + PLAYER_WIDTH;
+  let gap = 0;
+  if (playerX >= bossRight) {
+    gap = playerX - bossRight;
+  } else if (playerRight <= boss.x) {
+    gap = boss.x - playerRight;
+  }
+  return gap > FAR_GAP;
+}
+
+function fireBossShot(boss, playerX, playerY) {
+  const dir = boss.facing >= 0 ? 1 : -1;
+  const startX = dir > 0 ? boss.x + boss.width : boss.x - 18;
+  // Start low, then aim at the middle of the knight.
+  const startY = 372;
+  const targetX = playerX + PLAYER_WIDTH / 2;
+  const targetY = playerY + 18;
+  const dx = targetX - startX;
+  const dy = targetY - startY;
+  const dist = Math.hypot(dx, dy) || 1;
+  boss.shot = {
+    x: startX,
+    y: startY,
+    vx: (dx / dist) * SHOT_SPEED,
+    vy: (dy / dist) * SHOT_SPEED,
+    width: 34,
+    height: 8,
+    angle: Math.atan2(dy, dx),
+  };
+}
+
+function updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime) {
+  if (!boss.shot) {
+    return;
+  }
+  const shot = boss.shot;
+  // Bend a little toward the knight, so the path curves instead of staying straight.
+  const targetX = playerX + PLAYER_WIDTH / 2;
+  const targetY = playerY + 18;
+  const dx = targetX - (shot.x + shot.width / 2);
+  const dy = targetY - (shot.y + shot.height / 2);
+  const dist = Math.hypot(dx, dy) || 1;
+  const wantVx = (dx / dist) * SHOT_SPEED;
+  const wantVy = (dy / dist) * SHOT_SPEED;
+  const turn = Math.min(1, 1.6 * deltaTime);
+  shot.vx += (wantVx - shot.vx) * turn;
+  shot.vy += (wantVy - shot.vy) * turn;
+  const speed = Math.hypot(shot.vx, shot.vy) || 1;
+  shot.vx = (shot.vx / speed) * SHOT_SPEED;
+  shot.vy = (shot.vy / speed) * SHOT_SPEED;
+  shot.angle = Math.atan2(shot.vy, shot.vx);
+  shot.x += shot.vx * deltaTime;
+  shot.y += shot.vy * deltaTime;
+  // A wall, the floor, the door, or the throne breaks the shot.
+  if (level && shotHitsSurface(level, shot)) {
+    explodeAt(shot.x + shot.width / 2, shot.y + shot.height / 2);
+    boss.shot = null;
+    return;
+  }
+  const gone = boss.shot.x + boss.shot.width < 0
+    || boss.shot.x > roomWidth
+    || boss.shot.y + boss.shot.height < 0
+    || boss.shot.y > 450;
+  if (gone) {
+    boss.shot = null;
+  }
+}
+
+function shotHitsSurface(level, shot) {
+  const box = {
+    x: shot.x,
+    y: shot.y,
+    width: shot.width,
+    height: shot.height,
+  };
+  for (const tile of tilesTouching(level, box)) {
+    if (overlaps(box, tile)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The long shot hurts the knight once, then disappears.
+export function bossShotHits(boss, playerBox) {
+  const shot = boss.shot;
+  if (!shot) {
+    return false;
+  }
+  const hit = shot.x < playerBox.x + playerBox.width
+    && shot.x + shot.width > playerBox.x
+    && shot.y < playerBox.y + playerBox.height
+    && shot.y + shot.height > playerBox.y;
+  if (hit) {
+    boss.shot = null;
+  }
+  return hit;
+}
+
+function drawSpear(ctx) {
+  // Brown shaft, gold collar, and a white point.
+  ctx.fillStyle = "#8a5a2b";
+  ctx.fillRect(-16, -2, 22, 4);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(4, -3, 4, 6);
+  ctx.fillStyle = "#e6edf3";
+  ctx.beginPath();
+  ctx.moveTo(8, -4);
+  ctx.lineTo(18, 0);
+  ctx.lineTo(8, 4);
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawBossShot(ctx, boss) {
+  if (!boss.shot) {
+    return;
+  }
+  const shot = boss.shot;
+  ctx.save();
+  ctx.translate(shot.x + shot.width / 2, shot.y + shot.height / 2);
+  ctx.rotate(shot.angle || 0);
+  drawSpear(ctx);
+  ctx.restore();
+}
+
+// The blade reaches in front of him during the middle of the swing.
+export function bossSwingHits(boss, playerBox) {
+  if (boss.swingTimer <= 0 || boss.swingHasHit) {
+    return false;
+  }
+  const swung = 1 - boss.swingTimer / SWING_TIME;
+  if (swung < 0.28 || swung > 0.82) {
+    return false;
+  }
+  const width = 74;
+  const height = 52;
+  const box = {
+    x: boss.facing > 0 ? boss.x + boss.width - 10 : boss.x - width + 10,
+    y: boss.y + 14,
+    width,
+    height,
+  };
+  const hit = box.x < playerBox.x + playerBox.width
+    && box.x + box.width > playerBox.x
+    && box.y < playerBox.y + playerBox.height
+    && box.y + box.height > playerBox.y;
+  if (hit) {
+    boss.swingHasHit = true;
+  }
+  return hit;
+}
+
+function facePlayer(boss, playerX) {
+  const playerCenter = playerX + PLAYER_WIDTH / 2;
+  const bossCenter = boss.x + boss.width / 2;
+  if (playerCenter < bossCenter) {
+    boss.facing = -1;
+  } else if (playerCenter > bossCenter) {
+    boss.facing = 1;
   }
 }
 
@@ -696,17 +929,38 @@ export function drawBoss(ctx, boss) {
   ctx.fillRect(-3, -68, 6, 9);
   ctx.fillRect(1, -72, 8, 6);
 
-  // The hand holds the grip. The blade stays above the gold guard.
-  ctx.fillStyle = "#e6edf3";
-  ctx.fillRect(17, -54, 3, 24);
-  ctx.fillStyle = "#e6c35c";
-  ctx.fillRect(12, -31, 13, 3);
-  ctx.fillStyle = "#8a5a2b";
-  ctx.fillRect(16, -28, 5, 12);
+  // The hand holds the grip. During a swing the sword turns around the hand.
+  const swing = boss.swingTimer > 0 ? 1 - boss.swingTimer / SWING_TIME : 0;
+  const swingAngle = boss.swingTimer > 0 ? -0.55 + swing * 2.6 : 0;
+  const throwing = boss.chargeTimer > 0 || boss.throwTimer > 0;
   ctx.fillStyle = "#6e7681";
   ctx.fillRect(13, -26, 11, 8);
   ctx.fillStyle = "#8b949e";
   ctx.fillRect(13, -26, 11, 2);
+  if (throwing) {
+    // Pull the spear back while charging, then thrust it forward.
+    const charged = boss.chargeTimer > 0 ? 1 - boss.chargeTimer / CHARGE_TIME : 1;
+    const thrust = boss.throwTimer > 0 ? 1 - boss.throwTimer / THROW_TIME : 1;
+    const spearAngle = boss.chargeTimer > 0 ? -1.15 + charged * 0.35 : -0.8 + thrust * 1.15;
+    ctx.save();
+    ctx.translate(16, -24);
+    ctx.rotate(spearAngle);
+    drawSpear(ctx);
+    ctx.restore();
+  } else {
+    // The swing uses a longer blade, so the attack reads as bigger.
+    const blade = boss.swingTimer > 0 ? 40 : 24;
+    ctx.save();
+    ctx.translate(18, -22);
+    ctx.rotate(swingAngle);
+    ctx.fillStyle = "#e6edf3";
+    ctx.fillRect(-1, -8 - blade, 4, blade);
+    ctx.fillStyle = "#e6c35c";
+    ctx.fillRect(-6, -9, 13, 3);
+    ctx.fillStyle = "#8a5a2b";
+    ctx.fillRect(-2, -6, 5, 12);
+    ctx.restore();
+  }
 
   ctx.restore();
 

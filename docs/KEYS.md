@@ -32,6 +32,6 @@ When a new key is added, or an old key starts doing something different, update 
 | Hit an enemy | Takes one health block. The chest sword takes two. | Takes one health block. The chest sword takes two. |
 | Hit the crawling bug from the side | He does not get pushed | He bounces away, but does not turn around |
 | Downward hit | The knight bounces up | The knight bounces up, and the bug is not pushed |
-| Hit the stone door | The door rattles. The chest sword also cracks it. Three chest-sword hits open it, and the matching door in the other room opens too. After it opens, touch the doorway and press jump to enter the linked room. | The same as X or Z |
+| Hit the stone door | The door rattles. The chest sword also cracks it. Three chest-sword hits open it, and the matching door in the other room opens too. After it opens, touch the doorway and press jump to enter the linked room. When the boss stands up, the hall door shuts. It opens again when the boss is defeated, or when Q puts him back in the chair. | The same as X or Z |
 
 Both attacks can defeat an enemy. The last hit makes a little explosion.

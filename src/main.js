@@ -1,8 +1,8 @@
-import { bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=166";
-import { createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=166";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=166";
-import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=166";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=166";
+import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=177";
+import { closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=177";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=177";
+import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=177";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=177";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -42,6 +42,8 @@ for (const spot of blankRoom.enemies) {
 }
 // Sir Ironcrest sits in the throne, against the tall back.
 const boss = createBoss(28, 378);
+// True after the boss stands up and the hall door shuts.
+let bossDoorsLocked = false;
 const foes = bugs.concat(flyers, hoppers, blankFlyers, [boss]);
 let lightningBolts = [];
 let lightningTimer = 0;
@@ -150,6 +152,28 @@ function drawCave() {
   }
   ctx.fillStyle = "#161b22";
   ctx.fillRect(36, 70, 728, 250);
+}
+
+// Shut both linked doors and keep them shut for the boss fight.
+function lockBossDoors() {
+  closeStoneDoor(hallRoom);
+  closeStoneDoor(climbRoom);
+  bossDoorsLocked = true;
+  const door = hallRoom.doorRect;
+  // If the knight is still in the doorway, step him back into the room.
+  if (door && player.x + 22 > door.x && player.x < door.x + door.width) {
+    player.x = door.x - 22;
+    player.vx = 0;
+  }
+}
+
+// Open the doors again after the fight, or after the boss sits back down.
+function unlockBossDoors() {
+  hallRoom.doorLocked = false;
+  climbRoom.doorLocked = false;
+  openStoneDoor(hallRoom);
+  openStoneDoor(climbRoom);
+  bossDoorsLocked = false;
 }
 
 // Put the knight in the middle of an open doorway.
@@ -295,7 +319,16 @@ function frame(now) {
     }
   }
   if (room === hallRoom && boss.health > 0) {
-    updateBoss(boss, player.x, canvas.width, deltaTime);
+    const wasStanding = boss.standing;
+    updateBoss(boss, player.x, player.y, hallRoom, canvas.width, deltaTime);
+    // The fight starts when he stands, and the door shuts behind the knight.
+    if (!wasStanding && boss.standing) {
+      lockBossDoors();
+    }
+  }
+  // After the boss falls, or after Q puts him back in the chair, the door opens again.
+  if (bossDoorsLocked && (boss.health <= 0 || !boss.standing)) {
+    unlockBossDoors();
   }
   updateExplosions(deltaTime);
 
@@ -481,6 +514,13 @@ function frame(now) {
     if (bug.health > 0 && bugTouches(bug, playerBox) && !downSlashHit && !downWaveHit) {
       hurtPlayer(player);
     }
+    // A boss swing can reach the knight even before their bodies touch.
+    if (bug.kind === "boss" && bug.health > 0 && bossSwingHits(bug, playerBox)) {
+      hurtPlayer(player);
+    }
+    if (bug.kind === "boss" && bug.health > 0 && bossShotHits(bug, playerBox)) {
+      hurtPlayer(player);
+    }
   }
 
   // No circles left: stand on the tall stone and fill all 8 circles again.
@@ -533,6 +573,7 @@ function frame(now) {
     if (boss.standing) {
       drawBoss(ctx, boss);
     }
+    drawBossShot(ctx, boss);
     drawEnemyHealth(ctx, boss);
   }
   // Blink for a moment after a hit so the touch is easy to see.

@@ -248,6 +248,8 @@ function buildLevel(source) {
     // After the door opens, its tiles are gone and only this rect is drawn.
     doorOpen: false,
     doorRect: null,
+    // True while the boss fight keeps the door shut.
+    doorLocked: false,
   };
 }
 
@@ -414,6 +416,37 @@ export function openStoneDoor(level) {
   level.doorOpen = true;
   level.doorHits = DOOR_HITS_TO_OPEN;
   level.doorShake = 0;
+  level.doorLocked = false;
+}
+
+// Put the stone door and its thin post back. Used when the boss fight starts.
+export function closeStoneDoor(level) {
+  if (!level.doorOpen || !level.doorRect) {
+    return;
+  }
+
+  const door = level.doorRect;
+  const colStart = Math.floor(door.x / TILE_SIZE);
+  const colEnd = Math.floor((door.x + door.width - 1) / TILE_SIZE);
+  const rowStart = Math.floor(door.y / TILE_SIZE);
+  const rowEnd = Math.floor((door.y + door.height - 1) / TILE_SIZE);
+  // The thin post sits on the inner side of the door.
+  const postCol = door.x > 0 ? colStart - 1 : colEnd + 1;
+
+  for (let row = rowStart; row <= rowEnd; row += 1) {
+    const mapRow = level.rows[row];
+    for (let col = colStart; col <= colEnd; col += 1) {
+      mapRow[col] = "D";
+    }
+    if (postCol >= 0 && postCol < mapRow.length) {
+      mapRow[postCol] = "#";
+    }
+  }
+
+  level.doorOpen = false;
+  level.doorHits = 0;
+  level.doorShake = 0;
+  level.doorLocked = true;
 }
 
 // A thin side post hugging the door. Stone above the door stays a full platform.
@@ -717,6 +750,11 @@ export function hitDoor(level, attackBoxes, playerBox, goldSword) {
   }
 
   level.doorShake = DOOR_SHAKE;
+
+  // During the boss fight the door can rattle, but it stays shut.
+  if (level.doorLocked) {
+    return false;
+  }
 
   // The old sword can shake the door, but only the chest sword can open it.
   // Standing against the door while swinging also counts, so the hit is easy to land.
