@@ -1,4 +1,4 @@
-import { tilesTouching } from "./level.js?v=177";
+import { tilesTouching } from "./level.js?v=191";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -38,6 +38,7 @@ export function respawnEnemy(enemy) {
     enemy.swingTimer = 0;
     enemy.swingCooldown = 0;
     enemy.swingHasHit = false;
+    enemy.swingUp = false;
     enemy.chargeTimer = 0;
     enemy.shotCooldown = 0;
     enemy.shot = null;
@@ -353,8 +354,9 @@ const HOP_WIDTH = 22;
 const HOP_HEIGHT = 16;
 const HOP_GRAVITY = 1200;
 const HOP_WAIT = 0.22;
-const HOP_TIME = 0.42;
-const HOP_STEP = 90;
+// The two blocks are 75 pixels tall. This jump is lower, but still clears them.
+const HOP_VY = -700;
+const HOP_VX = 250;
 
 export function createHopper(startX, feetY) {
   return {
@@ -376,64 +378,19 @@ export function createHopper(startX, feetY) {
   };
 }
 
-function shortPlatforms(level) {
-  const spots = [];
-  const floorRow = level.rows.length - 2;
-  for (let row = 0; row < floorRow; row += 1) {
-    let col = 0;
-    const line = level.rows[row];
-    while (col < line.length) {
-      const above = row > 0 ? level.rows[row - 1][col] : ".";
-      if (line[col] !== "#" || above === "#") {
-        col += 1;
-        continue;
-      }
-      const start = col;
-      while (col < line.length && line[col] === "#" && (row === 0 || level.rows[row - 1][col] !== "#")) {
-        col += 1;
-      }
-      const width = (col - start) * 25;
-      // Skip the long floor. Keep the short platforms he can hop between.
-      if (width > 0 && width < 200) {
-        spots.push({ x: start * 25, width, top: row * 25 });
-      }
-    }
-  }
-  return spots;
-}
-
-function gapBetweenPlatforms(level) {
-  const spots = shortPlatforms(level);
-  if (spots.length < 2) {
-    return null;
-  }
-  spots.sort((a, b) => a.x - b.x);
-  const left = spots[0];
-  const right = spots[spots.length - 1];
-  return { left: left.x + left.width, right: right.x };
-}
-
-function hopInGap(hopper, level) {
-  const gap = gapBetweenPlatforms(level);
-  if (!gap) {
-    return;
-  }
-
-  const minX = gap.left;
-  const maxX = gap.right - HOP_WIDTH;
-  let landX = hopper.x + hopper.facing * HOP_STEP;
-  const pastEdge = landX < minX || landX + HOP_WIDTH > gap.right;
-  const atRight = hopper.x >= maxX - 4;
-  const atLeft = hopper.x <= minX + 4;
-  if (pastEdge && ((hopper.facing > 0 && atRight) || (hopper.facing < 0 && atLeft))) {
-    hopper.facing *= -1;
-    landX = hopper.x + hopper.facing * HOP_STEP;
-  }
-  landX = Math.min(maxX, Math.max(minX, landX));
-
-  hopper.vx = (landX - hopper.x) / HOP_TIME;
-  hopper.vy = -0.5 * HOP_GRAVITY * HOP_TIME;
+function startHop(hopper) {
+  hopper.vx = hopper.facing * HOP_VX;
+  hopper.vy = HOP_VY;
   hopper.onGround = false;
+}
+
+function hopperBody(hopper) {
+  return {
+    x: hopper.x + 1,
+    y: hopper.y,
+    width: HOP_WIDTH - 2,
+    height: HOP_HEIGHT,
+  };
 }
 
 export function updateHopper(hopper, level, canvasWidth, deltaTime) {
@@ -442,32 +399,47 @@ export function updateHopper(hopper, level, canvasWidth, deltaTime) {
     hopper.vy = 0;
     hopper.wait -= deltaTime;
     if (hopper.wait <= 0) {
-      hopInGap(hopper, level);
+      startHop(hopper);
     }
     return;
   }
 
   hopper.vy += HOP_GRAVITY * deltaTime;
-  const yBefore = hopper.y;
-  hopper.x += hopper.vx * deltaTime;
-  hopper.y += hopper.vy * deltaTime;
 
-  const gap = gapBetweenPlatforms(level);
-  if (gap) {
-    if (hopper.x < gap.left) {
-      hopper.x = gap.left;
-    }
-    if (hopper.x + HOP_WIDTH > gap.right) {
-      hopper.x = gap.right - HOP_WIDTH;
-    }
+  hopper.x += hopper.vx * deltaTime;
+  // The room edges and the cage turn the frog around.
+  if (hopper.x < 0) {
+    hopper.x = 0;
+    hopper.facing = 1;
+    hopper.vx = HOP_VX;
+  }
+  if (hopper.x + HOP_WIDTH > canvasWidth) {
+    hopper.x = canvasWidth - HOP_WIDTH;
+    hopper.facing = -1;
+    hopper.vx = -HOP_VX;
   }
 
-  const body = {
-    x: hopper.x + 1,
-    y: hopper.y,
-    width: HOP_WIDTH - 2,
-    height: HOP_HEIGHT,
-  };
+  let body = hopperBody(hopper);
+  for (const tile of tilesTouching(level, body)) {
+    if (!overlaps(body, tile)) {
+      continue;
+    }
+    // A side hit means the jump was not high enough to clear the block.
+    if (hopper.x + HOP_WIDTH / 2 < tile.x + tile.width / 2) {
+      hopper.x = tile.x - HOP_WIDTH;
+      hopper.facing = -1;
+      hopper.vx = -HOP_VX;
+    } else {
+      hopper.x = tile.x + tile.width;
+      hopper.facing = 1;
+      hopper.vx = HOP_VX;
+    }
+    body = hopperBody(hopper);
+  }
+
+  const yBefore = hopper.y;
+  hopper.y += hopper.vy * deltaTime;
+  body = hopperBody(hopper);
   for (const tile of tilesTouching(level, body)) {
     if (!overlaps(body, tile)) {
       continue;
@@ -480,6 +452,11 @@ export function updateHopper(hopper, level, canvasWidth, deltaTime) {
       hopper.onGround = true;
       hopper.wait = HOP_WAIT;
       return;
+    }
+    const wasBelow = yBefore >= tile.y + tile.height - 2;
+    if (hopper.vy < 0 && wasBelow) {
+      hopper.y = tile.y + tile.height;
+      hopper.vy = 0;
     }
   }
 }
@@ -521,8 +498,8 @@ export function createBoss(startX, seatY) {
     facing: 1,
     vx: 0,
     bounceTimer: 0,
-    health: 10,
-    maxHealth: 10,
+    health: 12,
+    maxHealth: 12,
     hitTimer: 0,
     returning: false,
     standing: false,
@@ -531,8 +508,11 @@ export function createBoss(startX, seatY) {
     walkTime: 0,
     shuffleTimer: 0,
     swingTimer: 0,
+    // How long the current swing lasts. The sword swing is slower than the spear jab.
+    swingDuration: 0,
     swingCooldown: 0,
     swingHasHit: false,
+    swingUp: false,
     chargeTimer: 0,
     shotCooldown: 0,
     shot: null,
@@ -549,6 +529,8 @@ const PACE_RIGHT = 300;
 const CLOSE_GAP = 80;
 const PLAYER_WIDTH = 22;
 const SWING_TIME = 0.28;
+// The close sword swing takes longer, so the blade moves more slowly.
+const SWORD_SWING_TIME = 0.5;
 const SWING_COOLDOWN = 0.75;
 const FAR_GAP = 150;
 const CHARGE_TIME = 0.55;
@@ -626,9 +608,13 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
       boss.swingTimer = 0;
       boss.swingCooldown = SWING_COOLDOWN;
     }
-  } else if (close && boss.swingCooldown <= 0) {
-    boss.swingTimer = SWING_TIME;
+  } else if ((close || playerIsAbove(boss, playerX, playerY)) && boss.swingCooldown <= 0 && !far) {
     boss.swingHasHit = false;
+    // Jab up only when the knight is directly above and the sword cannot reach him.
+    boss.swingUp = playerIsAbove(boss, playerX, playerY) && !swordCanHit(boss, playerX, playerY);
+    // The sword swing is slower. The upward spear jab keeps its quicker time.
+    boss.swingDuration = boss.swingUp ? SWING_TIME : SWORD_SWING_TIME;
+    boss.swingTimer = boss.swingDuration;
     boss.vx = 0;
   } else if (close && Math.sign(boss.vx) !== Math.sign(awayFromPlayer(boss, playerX))) {
     // As soon as the knight is close, start a step away from him.
@@ -799,18 +785,18 @@ export function bossSwingHits(boss, playerBox) {
   if (boss.swingTimer <= 0 || boss.swingHasHit) {
     return false;
   }
-  const swung = 1 - boss.swingTimer / SWING_TIME;
+  const swung = swingProgress(boss);
   if (swung < 0.28 || swung > 0.82) {
     return false;
   }
-  const width = 74;
-  const height = 52;
-  const box = {
-    x: boss.facing > 0 ? boss.x + boss.width - 10 : boss.x - width + 10,
-    y: boss.y + 14,
-    width,
-    height,
-  };
+  const box = boss.swingUp
+    ? {
+      x: boss.x - 16,
+      y: boss.y - 126,
+      width: boss.width + 32,
+      height: 146,
+    }
+    : swordBox(boss);
   const hit = box.x < playerBox.x + playerBox.width
     && box.x + box.width > playerBox.x
     && box.y < playerBox.y + playerBox.height
@@ -819,6 +805,53 @@ export function bossSwingHits(boss, playerBox) {
     boss.swingHasHit = true;
   }
   return hit;
+}
+
+// 0 at the start of the swing, 1 when the swing is finished.
+function swingProgress(boss) {
+  const duration = boss.swingDuration || SWING_TIME;
+  if (boss.swingTimer <= 0 || duration <= 0) {
+    return 0;
+  }
+  return 1 - boss.swingTimer / duration;
+}
+
+// The forward sword swing. Same box the hit check uses.
+function swordBox(boss) {
+  return {
+    x: boss.facing > 0 ? boss.x + boss.width - 10 : boss.x - 74 + 10,
+    y: boss.y + 14,
+    width: 74,
+    height: 52,
+  };
+}
+
+function boxesOverlap(a, b) {
+  return a.x < b.x + b.width
+    && a.x + a.width > b.x
+    && a.y < b.y + b.height
+    && a.y + a.height > b.y;
+}
+
+// True when the side sword swing would touch the knight.
+function swordCanHit(boss, playerX, playerY) {
+  const playerBox = {
+    x: playerX,
+    y: playerY,
+    width: PLAYER_WIDTH,
+    height: 36,
+  };
+  return boxesOverlap(swordBox(boss), playerBox);
+}
+
+function playerIsAbove(boss, playerX, playerY) {
+  // The knight's feet are up near the boss's head.
+  const above = playerY + 36 < boss.y + 36;
+  // Directly above means the knight's body overlaps the boss from left to right.
+  const playerRight = playerX + PLAYER_WIDTH;
+  const bossRight = boss.x + boss.width;
+  const overlaps = playerX < bossRight && playerRight > boss.x;
+  return above && overlaps;
 }
 
 function facePlayer(boss, playerX) {
@@ -930,14 +963,26 @@ export function drawBoss(ctx, boss) {
   ctx.fillRect(1, -72, 8, 6);
 
   // The hand holds the grip. During a swing the sword turns around the hand.
-  const swing = boss.swingTimer > 0 ? 1 - boss.swingTimer / SWING_TIME : 0;
-  const swingAngle = boss.swingTimer > 0 ? -0.55 + swing * 2.6 : 0;
+  const swing = swingProgress(boss);
+  // An upward swing starts low and finishes with the blade pointing up.
+  const swingAngle = boss.swingTimer > 0
+    ? (boss.swingUp ? 0.7 - swing * 1.6 : -0.55 + swing * 2.6)
+    : 0;
   const throwing = boss.chargeTimer > 0 || boss.throwTimer > 0;
+  const spearUp = boss.swingTimer > 0 && boss.swingUp;
   ctx.fillStyle = "#6e7681";
   ctx.fillRect(13, -26, 11, 8);
   ctx.fillStyle = "#8b949e";
   ctx.fillRect(13, -26, 11, 2);
-  if (throwing) {
+  if (spearUp) {
+    // Jab the spear straight up, then pull it back.
+    const jab = Math.sin(swing * Math.PI);
+    ctx.save();
+    ctx.translate(16, -28 - jab * 54);
+    ctx.rotate(-Math.PI / 2);
+    drawSpear(ctx);
+    ctx.restore();
+  } else if (throwing) {
     // Pull the spear back while charging, then thrust it forward.
     const charged = boss.chargeTimer > 0 ? 1 - boss.chargeTimer / CHARGE_TIME : 1;
     const thrust = boss.throwTimer > 0 ? 1 - boss.throwTimer / THROW_TIME : 1;

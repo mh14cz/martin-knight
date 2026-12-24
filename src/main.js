@@ -1,8 +1,8 @@
-import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=177";
-import { closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, hitChest, hitDoor, insideDoorHitbox, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=177";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=177";
-import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=177";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=177";
+import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=191";
+import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=191";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=191";
+import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=191";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=191";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -54,6 +54,20 @@ let swordItem = null;
 let mouseHold = 0;
 let sawMouseHold = false;
 const BALL_SPEED = 480;
+
+function frogRoomCleared() {
+  for (const hopper of hoppers) {
+    if (hopper.health > 0) {
+      return false;
+    }
+  }
+  for (const flyer of blankFlyers) {
+    if (flyer.health > 0) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function foeIsHere(bug) {
   if (bug.area === "blank") {
@@ -200,6 +214,10 @@ function frame(now) {
     for (const foe of foes) {
       respawnEnemy(foe);
     }
+    // The frog room fight starts again, so the cage shuts.
+    if (room === blankRoom) {
+      closeFrogCage(blankRoom);
+    }
   }
 
   // A shortcut for testing: 1 gives the chest sword right away.
@@ -292,6 +310,18 @@ function frame(now) {
     lightningBolts = [];
     lightningTimer = 0;
     enteredRoom = room;
+    // Walking into the frog room drops a cage over the only exit.
+    if (room === blankRoom) {
+      closeFrogCage(blankRoom);
+      if (player.x < 28) {
+        player.x = 28;
+      }
+    }
+  }
+
+  // After every enemy in the frog room is gone, the cage opens again.
+  if (room === blankRoom && frogCageClosed(blankRoom) && frogRoomCleared()) {
+    openFrogCage(blankRoom);
   }
 
   if (room === cave) {

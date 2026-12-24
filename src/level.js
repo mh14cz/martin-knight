@@ -12,6 +12,7 @@
 // After three chest-sword hits the door tiles become empty air, so the knight can walk through.
 // c = a closed chest. C means that chest is open.
 // R = a big throne. It is solid.
+// G = cage bars. Solid. The frog room puts these over the left exit.
 
 export const TILE_SIZE = 25;
 
@@ -255,6 +256,29 @@ function buildLevel(source) {
 
 // The chest and the stone cage above the first flyer. They vanish after the sword is taken and the knight leaves.
 // A stone platform stays where the cage floor was.
+// The frog room exit is the left edge. Cage bars fill that column above the floor.
+const FROG_CAGE_COL = 0;
+const FROG_CAGE_TOP = 0;
+const FROG_CAGE_BOTTOM = 15;
+
+export function closeFrogCage(level) {
+  for (let row = FROG_CAGE_TOP; row <= FROG_CAGE_BOTTOM; row += 1) {
+    level.rows[row][FROG_CAGE_COL] = "G";
+  }
+}
+
+export function openFrogCage(level) {
+  for (let row = FROG_CAGE_TOP; row <= FROG_CAGE_BOTTOM; row += 1) {
+    if (level.rows[row][FROG_CAGE_COL] === "G") {
+      level.rows[row][FROG_CAGE_COL] = ".";
+    }
+  }
+}
+
+export function frogCageClosed(level) {
+  return level.rows[FROG_CAGE_TOP][FROG_CAGE_COL] === "G";
+}
+
 export function removeChestCage(level) {
   for (let row = 2; row <= 5; row += 1) {
     for (let col = 13; col <= 17; col += 1) {
@@ -313,7 +337,7 @@ function isSolid(level, col, row) {
   if (col >= line.length) {
     return false;
   }
-  return line[col] === "#" || line[col] === "T" || line[col] === "D" || line[col] === "R";
+  return line[col] === "#" || line[col] === "T" || line[col] === "D" || line[col] === "R" || line[col] === "G";
 }
 
 // The stone frame around a door is thinner than a whole block.
@@ -1010,6 +1034,17 @@ function drawSpike(ctx, x, y, pointingDown) {
   ctx.fill();
 }
 
+// Dark bars with a lighter metal edge, so the closed exit looks like a cage.
+function drawCageBars(ctx, x, y) {
+  ctx.fillStyle = "#161b22";
+  ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(x + 4, y, 3, TILE_SIZE);
+  ctx.fillRect(x + 11, y, 3, TILE_SIZE);
+  ctx.fillRect(x + 18, y, 3, TILE_SIZE);
+  ctx.fillRect(x, y + 11, TILE_SIZE, 3);
+}
+
 export function drawLevel(ctx, level) {
   if (level.doorOpen && level.doorRect) {
     drawStoneDoor(
@@ -1091,6 +1126,10 @@ export function drawLevel(ctx, level) {
           ctx.fillStyle = "#484f58";
           ctx.fillRect(x, y, TILE_SIZE, 4);
         }
+        continue;
+      }
+      if (level.rows[row][col] === "G") {
+        drawCageBars(ctx, col * TILE_SIZE, row * TILE_SIZE);
         continue;
       }
       if (level.rows[row][col] !== "#") {
