@@ -1,8 +1,8 @@
-import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, LIGHTNING_MARK } from "./enemy.js?v=191";
-import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=191";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=191";
-import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=191";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=191";
+import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=198";
+import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=198";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=198";
+import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=198";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=198";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -84,6 +84,14 @@ function foeCenter(bug) {
     x: bug.x + (bug.width || 22) / 2,
     y: bug.y + (bug.height || 16) / 2,
   };
+}
+
+// Push the knight away from the boss after a landed hit.
+function shoveFromBoss(player, boss) {
+  const playerCenter = player.x + 11;
+  const bossCenter = boss.x + (boss.width || 22) / 2;
+  const away = playerCenter < bossCenter ? -1 : 1;
+  shovePlayer(player, away);
 }
 
 function foesHere() {
@@ -361,6 +369,7 @@ function frame(now) {
     unlockBossDoors();
   }
   updateExplosions(deltaTime);
+  updateParries(deltaTime);
 
   if (lightningTimer > 0) {
     lightningTimer -= deltaTime;
@@ -520,9 +529,16 @@ function frame(now) {
       bouncePlayer(player);
     }
     if (slashHit || waveHit) {
-      // The chest sword hits harder. The old sword still takes one.
-      bug.health -= player.goldSword ? 2 : 1;
+      // Steel on armor: a metal parry flash, about 2 hits in 5.
+      const parried = bug.kind === "boss" && Math.random() < 0.4;
+      // A parry blocks one point, so the chest sword takes only one.
+      const damage = parried ? 1 : (player.goldSword ? 2 : 1);
+      bug.health -= damage;
       chargeSpecial(player);
+      if (parried) {
+        const center = foeCenter(bug);
+        parryAt(center.x, center.y);
+      }
       if (bug.health <= 0) {
         const center = foeCenter(bug);
         explodeAt(center.x, center.y);
@@ -542,14 +558,20 @@ function frame(now) {
       hitFlyer(bug);
     }
     if (bug.health > 0 && bugTouches(bug, playerBox) && !downSlashHit && !downWaveHit) {
-      hurtPlayer(player);
+      if (hurtPlayer(player) && bug.kind === "boss") {
+        shoveFromBoss(player, bug);
+      }
     }
     // A boss swing can reach the knight even before their bodies touch.
     if (bug.kind === "boss" && bug.health > 0 && bossSwingHits(bug, playerBox)) {
-      hurtPlayer(player);
+      if (hurtPlayer(player)) {
+        shoveFromBoss(player, bug);
+      }
     }
     if (bug.kind === "boss" && bug.health > 0 && bossShotHits(bug, playerBox)) {
-      hurtPlayer(player);
+      if (hurtPlayer(player)) {
+        shoveFromBoss(player, bug);
+      }
     }
   }
 
@@ -613,6 +635,7 @@ function frame(now) {
     drawSlash(ctx, player);
   }
   drawExplosions(ctx);
+  drawParries(ctx);
   drawWave(ctx, player);
   drawLightning();
   drawSoulBall();

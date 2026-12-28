@@ -1,5 +1,5 @@
-import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=191";
-import { tileBelongsToDoor, tilesTouching } from "./level.js?v=191";
+import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=198";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=198";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;
@@ -113,10 +113,17 @@ export function updateHeal(player, holding, deltaTime) {
 // One touch takes one circle. The timer stops the next hit for a moment.
 export function hurtPlayer(player) {
   if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0) {
-    return;
+    return false;
   }
   player.health -= 1;
   player.hurtTimer = 1;
+  return true;
+}
+
+// A landed boss hit pushes the knight back a short distance.
+export function shovePlayer(player, direction) {
+  player.knockTimer = 0.1;
+  player.knockDir = direction;
 }
 
 // A downward hit pops him back up, about as high as a full jump.

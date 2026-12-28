@@ -1,4 +1,4 @@
-import { tilesTouching } from "./level.js?v=191";
+import { tilesTouching } from "./level.js?v=198";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -344,9 +344,58 @@ export function updateExplosions(deltaTime) {
 
 export function drawExplosions(ctx) {
   for (const bit of bits) {
-    const size = bit.life > 0.15 ? 4 : 2;
-    ctx.fillStyle = "#e6edf3";
+    const size = bit.metal ? (bit.life > 0.15 ? 6 : 4) : (bit.life > 0.15 ? 4 : 2);
+    // Metal sparks from a boss parry are bright white and gray.
+    ctx.fillStyle = bit.metal ? (bit.life > 0.15 ? "#ffffff" : "#9aa0a6") : "#e6edf3";
     ctx.fillRect(bit.x, bit.y, size, size);
+  }
+}
+
+const parries = [];
+const PARRY_TIME = 0.4;
+
+// A metal clash where the knight's sword hits the boss.
+export function parryAt(x, y) {
+  parries.push({ x, y, life: PARRY_TIME });
+  for (let i = 0; i < 8; i += 1) {
+    if (bits.length >= MAX_BITS) {
+      break;
+    }
+    const angle = (Math.PI * 2 * i) / 8;
+    bits.push({
+      x,
+      y,
+      vx: Math.cos(angle) * 180,
+      vy: Math.sin(angle) * 180,
+      life: 0.35,
+      metal: true,
+    });
+  }
+}
+
+export function updateParries(deltaTime) {
+  for (let i = parries.length - 1; i >= 0; i -= 1) {
+    parries[i].life -= deltaTime;
+    if (parries[i].life <= 0) {
+      parries.splice(i, 1);
+    }
+  }
+}
+
+export function drawParries(ctx) {
+  for (const parry of parries) {
+    const reach = 14 + 16 * (parry.life / PARRY_TIME);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    // Two crossed lines, like steel hitting steel.
+    ctx.moveTo(parry.x - reach, parry.y - reach);
+    ctx.lineTo(parry.x + reach, parry.y + reach);
+    ctx.moveTo(parry.x + reach, parry.y - reach);
+    ctx.lineTo(parry.x - reach, parry.y + reach);
+    ctx.stroke();
+    ctx.fillStyle = "#e6c35c";
+    ctx.fillRect(parry.x - 4, parry.y - 4, 8, 8);
   }
 }
 
