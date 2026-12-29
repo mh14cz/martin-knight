@@ -28,7 +28,7 @@ export function drawHealth(ctx, canvasWidth, health) {
 }
 
 // A white bar on the far right, level with the hearts. Each hit fills one block.
-export function drawSpecial(ctx, canvasWidth, special) {
+export function drawSpecial(ctx, canvasWidth, special, diveSpell) {
   const y = 12;
   const block = 14;
   const gap = 4;
@@ -45,27 +45,30 @@ export function drawSpecial(ctx, canvasWidth, special) {
     ctx.fillRect(x + i * (block + gap), y, block, height);
   }
 
-  // Gray until the bar is full. Then the circle and the dive mark turn white.
+  // The dive icon stays hidden until the knight learns the second spell.
   const circleX = x + width / 2;
   const circleY = y + height + 18;
-  const mark = special >= SPECIAL_MAX ? "#ffffff" : "#9aa0a6";
-  ctx.strokeStyle = mark;
-  ctx.fillStyle = mark;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(circleX, circleY, 10, 0, Math.PI * 2);
-  ctx.stroke();
+  if (diveSpell) {
+    // Gray until the bar has 5. Then the circle and the dive mark turn white.
+    const mark = special >= 5 ? "#ffffff" : "#9aa0a6";
+    ctx.strokeStyle = mark;
+    ctx.fillStyle = mark;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(circleX, circleY, 10, 0, Math.PI * 2);
+    ctx.stroke();
 
-  // A gray dive mark: a shock ring and a point dropping down.
-  ctx.beginPath();
-  ctx.arc(circleX, circleY - 1, 5, Math.PI, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(circleX - 4, circleY - 1);
-  ctx.lineTo(circleX, circleY + 6);
-  ctx.lineTo(circleX + 4, circleY - 1);
-  ctx.closePath();
-  ctx.fill();
+    // A dive mark: a shock ring and a point dropping down.
+    ctx.beginPath();
+    ctx.arc(circleX, circleY - 1, 5, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(circleX - 4, circleY - 1);
+    ctx.lineTo(circleX, circleY + 6);
+    ctx.lineTo(circleX + 4, circleY - 1);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // The ball circle sits to the left of the dive icon.
   // The whole circle turns white once the bar reaches 5.

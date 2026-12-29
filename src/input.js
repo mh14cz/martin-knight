@@ -7,6 +7,7 @@ let waveWasHeld = false;
 let respawnWasHeld = false;
 let dashWasHeld = false;
 let betterSwordWasHeld = false;
+let diveWasHeld = false;
 let mouseDown = false;
 let rightMouseDown = false;
 let rightMouseWasDown = false;
@@ -58,6 +59,7 @@ function releaseControls() {
   respawnWasHeld = false;
   dashWasHeld = false;
   betterSwordWasHeld = false;
+  diveWasHeld = false;
   rightMouseWasDown = false;
 }
 
@@ -124,6 +126,14 @@ export function betterSwordJustPressed() {
   const heldNow = held.has("Digit1") || held.has("Numpad1");
   const pressed = heldNow && !betterSwordWasHeld;
   betterSwordWasHeld = heldNow;
+  return pressed;
+}
+
+// True only on the frame the C key goes down, for the dive spell.
+export function diveJustPressed() {
+  const heldNow = held.has("KeyC");
+  const pressed = heldNow && !diveWasHeld;
+  diveWasHeld = heldNow;
   return pressed;
 }
 

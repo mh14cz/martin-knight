@@ -279,6 +279,23 @@ export function frogCageClosed(level) {
   return level.rows[FROG_CAGE_TOP][FROG_CAGE_COL] === "G";
 }
 
+// The left stone block in the frog room. The cage waits until the knight lines up with it.
+export function firstFrogPillar(level) {
+  const row = level.rows.length - 3;
+  const line = level.rows[row];
+  for (let col = 0; col < line.length; col += 1) {
+    if (line[col] !== "#") {
+      continue;
+    }
+    let width = 0;
+    while (col + width < line.length && line[col + width] === "#") {
+      width += 1;
+    }
+    return { x: col * TILE_SIZE, width: width * TILE_SIZE };
+  }
+  return null;
+}
+
 export function removeChestCage(level) {
   for (let row = 2; row <= 5; row += 1) {
     for (let col = 13; col <= 17; col += 1) {

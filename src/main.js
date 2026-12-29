@@ -1,8 +1,8 @@
-import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=198";
-import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=198";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=198";
-import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=198";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=198";
+import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=209";
+import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, firstFrogPillar, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=209";
+import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getDiveBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawDive, drawDiveItem, drawHeal, drawPlayer, drawSlash, drawSwordItem, drawWave } from "./player.js?v=209";
+import { betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, respawnJustPressed } from "./input.js?v=209";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=209";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -45,17 +45,31 @@ const boss = createBoss(28, 378);
 // True after the boss stands up and the hall door shuts.
 let bossDoorsLocked = false;
 const foes = bugs.concat(flyers, hoppers, blankFlyers, [boss]);
+// Second frog-room wave: two orange bugs and two green hoppers.
+const waveBugs = [];
+const waveHoppers = [];
+let frogWave = 1;
 let lightningBolts = [];
 let lightningTimer = 0;
 let lightningMark = null;
 let soulBall = null;
 let ballCharge = null;
 let swordItem = null;
+let diveItem = null;
 let mouseHold = 0;
 let sawMouseHold = false;
 const BALL_SPEED = 480;
 
-function frogRoomCleared() {
+function knightAtFirstPillar() {
+  const pillar = firstFrogPillar(blankRoom);
+  if (!pillar) {
+    return false;
+  }
+  // Touching the pillar counts. Collision stops him just before he overlaps it.
+  return player.x + 22 >= pillar.x - 2 && player.x < pillar.x + pillar.width;
+}
+
+function firstFrogWaveCleared() {
   for (const hopper of hoppers) {
     if (hopper.health > 0) {
       return false;
@@ -67,6 +81,78 @@ function frogRoomCleared() {
     }
   }
   return true;
+}
+
+function frogRoomCleared() {
+  if (!firstFrogWaveCleared()) {
+    return false;
+  }
+  if (frogWave < 2) {
+    return false;
+  }
+  for (const bug of waveBugs) {
+    if (bug.health > 0) {
+      return false;
+    }
+  }
+  for (const hopper of waveHoppers) {
+    if (hopper.health > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function spawnFrogWave2() {
+  if (frogWave === 2) {
+    return;
+  }
+  frogWave = 2;
+  if (waveBugs.length === 0) {
+    const spots = [
+      // The left bug starts on the right pillar, facing left.
+      { x: 702, feetY: 325, facing: -1 },
+      { x: 560, feetY: 400 },
+    ];
+    for (const spot of spots) {
+      const bug = createBug(spot.x, spot.feetY);
+      bug.area = "blank";
+      if (spot.facing) {
+        bug.facing = spot.facing;
+        bug.homeFacing = spot.facing;
+        bug.vx = spot.facing * 90;
+      }
+      waveBugs.push(bug);
+      foes.push(bug);
+    }
+    const hopperSpots = [
+      { x: 400, feetY: 400 },
+      { x: 640, feetY: 400 },
+    ];
+    for (const spot of hopperSpots) {
+      const hopper = createHopper(spot.x, spot.feetY);
+      hopper.area = "blank";
+      waveHoppers.push(hopper);
+      foes.push(hopper);
+    }
+    return;
+  }
+  for (const bug of waveBugs) {
+    respawnEnemy(bug);
+  }
+  for (const hopper of waveHoppers) {
+    respawnEnemy(hopper);
+  }
+}
+
+function resetFrogWave() {
+  frogWave = 1;
+  for (const bug of waveBugs) {
+    bug.health = 0;
+  }
+  for (const hopper of waveHoppers) {
+    hopper.health = 0;
+  }
 }
 
 function foeIsHere(bug) {
@@ -222,8 +308,10 @@ function frame(now) {
     for (const foe of foes) {
       respawnEnemy(foe);
     }
-    // The frog room fight starts again, so the cage shuts.
-    if (room === blankRoom) {
+    // Q starts the frog room over, so the second wave waits again.
+    resetFrogWave();
+    // If he is lined up with the first pillar, the cage shuts again.
+    if (room === blankRoom && knightAtFirstPillar() && !frogRoomCleared()) {
       closeFrogCage(blankRoom);
     }
   }
@@ -317,17 +405,25 @@ function frame(now) {
     lightningMark = null;
     lightningBolts = [];
     lightningTimer = 0;
+    player.diving = false;
+    player.diveShock = 0;
+    player.diveLanded = false;
     enteredRoom = room;
-    // Walking into the frog room drops a cage over the only exit.
+    // The exit stays open until the knight lines up with the first pillar.
     if (room === blankRoom) {
-      closeFrogCage(blankRoom);
-      if (player.x < 28) {
-        player.x = 28;
-      }
+      resetFrogWave();
+      openFrogCage(blankRoom);
     }
   }
 
-  // After every enemy in the frog room is gone, the cage opens again.
+  // The cage drops when the knight has the same x as the first pillar.
+  if (room === blankRoom && knightAtFirstPillar() && !frogRoomCleared()) {
+    closeFrogCage(blankRoom);
+  }
+  // After the first wave, two orange bugs and two green hoppers appear.
+  if (room === blankRoom && firstFrogWaveCleared() && frogWave === 1) {
+    spawnFrogWave2();
+  }
   if (room === blankRoom && frogCageClosed(blankRoom) && frogRoomCleared()) {
     openFrogCage(blankRoom);
   }
@@ -350,9 +446,19 @@ function frame(now) {
         updateHopper(hopper, blankRoom, canvas.width, deltaTime);
       }
     }
+    for (const hopper of waveHoppers) {
+      if (hopper.health > 0) {
+        updateHopper(hopper, blankRoom, canvas.width, deltaTime);
+      }
+    }
+    for (const bug of waveBugs) {
+      if (bug.health > 0) {
+        updateBug(bug, blankRoom, canvas.width, deltaTime);
+      }
+    }
     for (const flyer of blankFlyers) {
       if (flyer.health > 0) {
-        updateFlyer(flyer, blankRoom, deltaTime);
+        updateFlyer(flyer, blankRoom, deltaTime, player.x, player.y);
       }
     }
   }
@@ -480,6 +586,7 @@ function frame(now) {
   const slashBox = getAttackBox(player);
   const waveBox = getWaveBox(player);
   const waveTouch = getWaveBox(player, true);
+  const diveBox = getDiveBox(player);
   // The sword from the chest only appears in the cave, so only that chest can open.
   const popped = room === cave ? hitChest(room, [slashBox, waveBox]) : null;
   // Breaking either linked door opens both, so the path stays clear both ways.
@@ -522,6 +629,7 @@ function frame(now) {
 
     const slashHit = slashBox && !player.slashHasHit && bugTouches(bug, slashBox);
     const waveHit = waveBox && !player.waveHasHit && bugTouches(bug, waveBox);
+    const diveHit = player.diveLanded && diveBox && bugTouches(bug, diveBox);
     const downSlashHit = player.slashDown && slashHit;
     const downWaveHit = player.waveDown && waveHit;
 
@@ -538,6 +646,17 @@ function frame(now) {
       if (parried) {
         const center = foeCenter(bug);
         parryAt(center.x, center.y);
+      }
+      if (bug.health <= 0) {
+        const center = foeCenter(bug);
+        explodeAt(center.x, center.y);
+      }
+    }
+    // The dive ring hits once when he lands. It does not fill the meter.
+    if (diveHit && bug.health > 0) {
+      bug.health -= 1;
+      if (bug.kind === "flyer") {
+        hitFlyer(bug);
       }
       if (bug.health <= 0) {
         const center = foeCenter(bug);
@@ -571,6 +690,41 @@ function frame(now) {
     if (bug.kind === "boss" && bug.health > 0 && bossShotHits(bug, playerBox)) {
       if (hurtPlayer(player)) {
         shoveFromBoss(player, bug);
+      }
+    }
+  }
+
+  player.diveLanded = false;
+
+  // The fallen boss leaves the second spell. Q or a new visit puts him back, so an unclaimed spell waits.
+  if (boss.health <= 0 && !player.diveSpell) {
+    if (!diveItem) {
+      const x = boss.x + boss.width / 2;
+      diveItem = { x, y: boss.y + 20, restY: boss.y - 16, vy: -280, age: 0 };
+    }
+  } else if (boss.health > 0) {
+    diveItem = null;
+  }
+  if (diveItem) {
+    diveItem.age += deltaTime;
+    if (diveItem.vy !== 0 || diveItem.y < diveItem.restY) {
+      diveItem.vy += 900 * deltaTime;
+      diveItem.y += diveItem.vy * deltaTime;
+      if (diveItem.y >= diveItem.restY && diveItem.vy > 0) {
+        diveItem.y = diveItem.restY;
+        diveItem.vy = 0;
+      }
+    }
+    // Wait until the pop finishes, so the spell stays visible above the boss.
+    if (room === hallRoom && diveItem.vy === 0) {
+      const divePickup = { x: diveItem.x - 12, y: diveItem.y - 12, width: 24, height: 24 };
+      const touchingDive = playerBox.x < divePickup.x + divePickup.width
+        && playerBox.x + playerBox.width > divePickup.x
+        && playerBox.y < divePickup.y + divePickup.height
+        && playerBox.y + playerBox.height > divePickup.y;
+      if (touchingDive) {
+        player.diveSpell = true;
+        diveItem = null;
       }
     }
   }
@@ -613,6 +767,20 @@ function frame(now) {
       drawHopper(ctx, hopper);
       drawEnemyHealth(ctx, hopper);
     }
+    for (const hopper of waveHoppers) {
+      if (hopper.health <= 0) {
+        continue;
+      }
+      drawHopper(ctx, hopper);
+      drawEnemyHealth(ctx, hopper);
+    }
+    for (const bug of waveBugs) {
+      if (bug.health <= 0) {
+        continue;
+      }
+      drawBug(ctx, bug);
+      drawEnemyHealth(ctx, bug);
+    }
     for (const flyer of blankFlyers) {
       if (flyer.health <= 0) {
         continue;
@@ -637,14 +805,18 @@ function frame(now) {
   drawExplosions(ctx);
   drawParries(ctx);
   drawWave(ctx, player);
+  drawDive(ctx, player);
   drawLightning();
   drawSoulBall();
   if (room === cave && swordItem) {
     drawSwordItem(ctx, swordItem);
   }
+  if (room === hallRoom && diveItem) {
+    drawDiveItem(ctx, diveItem);
+  }
   drawHeal(ctx, player);
   drawHealth(ctx, canvas.width, player.health);
-  drawSpecial(ctx, canvas.width, player.special);
+  drawSpecial(ctx, canvas.width, player.special, player.diveSpell);
   drawFps(ctx, deltaTime);
 
   requestAnimationFrame(frame);

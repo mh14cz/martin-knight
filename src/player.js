@@ -1,5 +1,5 @@
-import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=198";
-import { tileBelongsToDoor, tilesTouching } from "./level.js?v=198";
+import { dashJustPressed, diveJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=209";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=209";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;
@@ -23,6 +23,12 @@ const KNOCKBACK_TIME = 0.09;
 const DASH_SPEED = 720;
 const DASH_TIME = 0.12;
 const DASH_COOLDOWN = 0.4;
+// The dive spell spends this much of the special meter.
+export const DIVE_COST = 5;
+// How fast he drops during the dive.
+const DIVE_SPEED = 620;
+// How long the white shock ring stays after he lands.
+const DIVE_SHOCK = 0.28;
 
 export function createPlayer(startX, groundY) {
   return {
@@ -60,6 +66,12 @@ export function createPlayer(startX, groundY) {
     healFlash: 0,
     // True after he picks up the sword from the chest.
     goldSword: false,
+    // The game starts without the second spell. It unlocks after the boss reward.
+    diveSpell: false,
+    diving: false,
+    diveShock: 0,
+    // Set for one frame when the dive hits the floor.
+    diveLanded: false,
   };
 }
 
@@ -73,6 +85,9 @@ export function placePlayer(player, centerX, feetY) {
   player.airJump = true;
   player.healHold = 0;
   player.healFlash = 0;
+  player.diving = false;
+  player.diveShock = 0;
+  player.diveLanded = false;
 }
 
 export function getPlayerBox(player) {
@@ -112,7 +127,7 @@ export function updateHeal(player, holding, deltaTime) {
 
 // One touch takes one circle. The timer stops the next hit for a moment.
 export function hurtPlayer(player) {
-  if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0) {
+  if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0 || player.diving) {
     return false;
   }
   player.health -= 1;
@@ -155,10 +170,20 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
   const hopping = player.hopTimer > 0;
 
-  if (!hopping && dashJustPressed() && player.dashCooldown <= 0) {
+  if (!hopping && dashJustPressed() && player.dashCooldown <= 0 && !player.diving) {
     player.dashTimer = DASH_TIME;
     player.dashCooldown = DASH_COOLDOWN;
     player.dashDir = player.facing;
+  }
+
+  // In the air, C starts the dive after the spell is learned.
+  if (diveJustPressed() && player.diveSpell && !player.onGround && !player.diving && player.special >= DIVE_COST) {
+    player.special -= DIVE_COST;
+    player.diving = true;
+    player.diveLanded = false;
+    player.dashTimer = 0;
+    player.vy = DIVE_SPEED;
+    player.vx = 0;
   }
 
   let dashing = false;
@@ -173,6 +198,10 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
     player.facing = player.dashDir;
     player.dashTimer -= deltaTime;
     dashing = true;
+  } else if (player.diving) {
+    // Drop straight down. Walking waits until he lands.
+    player.vx = 0;
+    player.vy = DIVE_SPEED;
   } else if (player.knockTimer > 0) {
     // A hit pushes him back for a short moment.
     player.vx = player.knockDir * KNOCKBACK_SPEED;
@@ -188,7 +217,7 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
 
   // On the ground this is the first jump. In the air he has one more.
-  if (jumpJustPressed() && (player.onGround || player.airJump)) {
+  if (!player.diving && jumpJustPressed() && (player.onGround || player.airJump)) {
     if (!player.onGround) {
       player.airJump = false;
     }
@@ -228,6 +257,16 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
     player.vy = 0;
   } else {
     moveY(player, level, deltaTime);
+  }
+  // Landing ends the dive and starts the shock ring.
+  if (player.diving && player.onGround) {
+    player.diving = false;
+    player.diveShock = DIVE_SHOCK;
+    player.diveLanded = true;
+    player.vy = 0;
+  }
+  if (player.diveShock > 0) {
+    player.diveShock -= deltaTime;
   }
   keepInsideScreen(player, canvasWidth);
   hitStoneWithSlash(player, level);
@@ -428,6 +467,19 @@ export function drawPlayer(ctx, player) {
   ctx.restore();
 }
 
+// The shock ring around his feet after a dive lands.
+export function getDiveBox(player) {
+  if (player.diveShock <= 0) {
+    return null;
+  }
+  return {
+    x: player.x + PLAYER_WIDTH / 2 - 48,
+    y: player.y + PLAYER_HEIGHT - 28,
+    width: 96,
+    height: 36,
+  };
+}
+
 export function getWaveBox(player, keepAfterHit) {
   if (player.waveTimer <= 0 || (player.waveHasHit && !keepAfterHit)) {
     return null;
@@ -578,6 +630,57 @@ function drawGoldSwing(ctx, player, swing, aim) {
   ctx.translate(0, -8);
   drawHeldSword(ctx);
   ctx.restore();
+  ctx.restore();
+}
+
+// A small dive mark: a shock ring and a point dropping down.
+function drawDiveMark(ctx) {
+  ctx.strokeStyle = "#ffffff";
+  ctx.fillStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, -1, 6, Math.PI, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-5, -1);
+  ctx.lineTo(0, 8);
+  ctx.lineTo(5, -1);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// The dive spell that floats up after the boss falls.
+export function drawDiveItem(ctx, item) {
+  const bob = item.vy === 0 ? Math.sin(item.age * 5) * 3 : 0;
+  ctx.save();
+  ctx.translate(item.x, item.y + bob);
+  drawDiveMark(ctx);
+  ctx.restore();
+}
+
+// White streak while he drops, then a ring when he hits the floor.
+export function drawDive(ctx, player) {
+  if (player.diving) {
+    ctx.save();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(player.x + 4, player.y + PLAYER_HEIGHT);
+    ctx.lineTo(player.x + 11, player.y + PLAYER_HEIGHT + 16);
+    ctx.lineTo(player.x + 18, player.y + PLAYER_HEIGHT);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (player.diveShock <= 0) {
+    return;
+  }
+  const t = 1 - player.diveShock / DIVE_SHOCK;
+  ctx.save();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(player.x + PLAYER_WIDTH / 2, player.y + PLAYER_HEIGHT - 4, 18 + t * 30, 8 + t * 10, 0, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.restore();
 }
 

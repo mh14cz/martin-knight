@@ -1,4 +1,4 @@
-import { tilesTouching } from "./level.js?v=198";
+import { frogCageClosed, tilesTouching } from "./level.js?v=209";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -17,6 +17,8 @@ export function createBug(startX, feetY) {
     bounceTimer: 0,
     health: 4,
     maxHealth: 4,
+    // 1 walks right. -1 walks left. Respawn uses the same direction.
+    homeFacing: 1,
   };
 }
 
@@ -24,8 +26,9 @@ export function respawnEnemy(enemy) {
   enemy.x = enemy.homeX;
   enemy.y = enemy.homeY;
   enemy.health = enemy.maxHealth;
-  enemy.vx = enemy.kind === "flyer" || enemy.kind === "hopper" || enemy.kind === "boss" ? 0 : BUG_SPEED;
-  enemy.facing = 1;
+  const face = enemy.homeFacing || 1;
+  enemy.vx = enemy.kind === "flyer" || enemy.kind === "hopper" || enemy.kind === "boss" ? 0 : face * BUG_SPEED;
+  enemy.facing = face;
   enemy.bounceTimer = 0;
   enemy.hitTimer = 0;
   enemy.returning = false;
@@ -111,6 +114,27 @@ export function updateBug(bug, level, canvasWidth, deltaTime) {
     }
     body.x = bug.x;
   }
+
+  // A bug on a pillar turns around at the edge, so he does not walk off into the air.
+  if (!bugOnGround(bug, level)) {
+    bug.x -= (bug.vx || bug.facing) * deltaTime;
+    turn(bug, -(bug.facing || 1));
+  }
+}
+
+function bugOnGround(bug, level) {
+  const feet = {
+    x: bug.x + 2,
+    y: bug.y + BUG_HEIGHT,
+    width: BUG_WIDTH - 4,
+    height: 2,
+  };
+  for (const tile of tilesTouching(level, feet)) {
+    if (overlaps(feet, tile)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function stopOrTurn(bug, direction) {
@@ -150,6 +174,50 @@ const HOVER_BOB = 8;
 const POP_HEIGHT = 40;
 const POP_TIME = 0.2;
 const RETURN_SPEED = 70;
+// After the frog-room cage drops, flyers chase the knight.
+const CHASE_SPEED = 60;
+
+function flyerBox(flyer) {
+  return {
+    x: flyer.x,
+    y: flyer.y,
+    width: BUG_WIDTH,
+    height: BUG_HEIGHT,
+  };
+}
+
+// Push the flyer out of stone along one axis, the same way the knight stops at walls.
+function pushFlyerOut(flyer, level, axis, previous) {
+  const box = flyerBox(flyer);
+  for (const tile of tilesTouching(level, box)) {
+    if (!overlaps(box, tile)) {
+      continue;
+    }
+    if (axis === "x") {
+      if (flyer.x >= previous) {
+        flyer.x = tile.x - BUG_WIDTH;
+      } else {
+        flyer.x = tile.x + tile.width;
+      }
+    } else if (flyer.y >= previous) {
+      flyer.y = tile.y - BUG_HEIGHT;
+    } else {
+      flyer.y = tile.y + tile.height;
+    }
+    box.x = flyer.x;
+    box.y = flyer.y;
+  }
+}
+
+// Move first, then stop at any solid surface.
+function placeFlyer(flyer, level, nextX, nextY) {
+  const prevX = flyer.x;
+  const prevY = flyer.y;
+  flyer.x = nextX;
+  pushFlyerOut(flyer, level, "x", prevX);
+  flyer.y = nextY;
+  pushFlyerOut(flyer, level, "y", prevY);
+}
 
 // If the flyer bumps the cage, drop him just under the stone and send him home.
 function hitsCage(flyer, level) {
@@ -201,9 +269,9 @@ export function hitFlyer(flyer) {
   flyer.returning = false;
 }
 
-export function updateFlyer(flyer, level, deltaTime) {
+export function updateFlyer(flyer, level, deltaTime, playerX, playerY) {
   flyer.time += deltaTime;
-  flyer.x = flyer.homeX;
+  const chasing = frogCageClosed(level) && playerX !== undefined;
   const hoverY = flyer.homeY + Math.sin(flyer.time * 2) * HOVER_BOB;
 
   if (flyer.hitTimer > 0) {
@@ -226,16 +294,37 @@ export function updateFlyer(flyer, level, deltaTime) {
     // Float back down to the hover spot instead of jumping there.
     const dy = hoverY - flyer.y;
     const step = RETURN_SPEED * deltaTime;
-    if (Math.abs(dy) <= step) {
-      flyer.y = hoverY;
+    const nextY = Math.abs(dy) <= step ? hoverY : flyer.y + Math.sign(dy) * step;
+    placeFlyer(flyer, level, chasing ? flyer.x : flyer.homeX, nextY);
+    if (Math.abs(hoverY - flyer.y) <= 0.5) {
       flyer.returning = false;
-    } else {
-      flyer.y += Math.sign(dy) * step;
     }
     return;
   }
 
-  flyer.y = hoverY;
+  if (chasing) {
+    // Fly toward the knight while the cage is shut.
+    const dx = playerX - flyer.x;
+    const dy = playerY - flyer.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const nextX = flyer.x + (dx / dist) * CHASE_SPEED * deltaTime;
+    const nextY = flyer.y + (dy / dist) * CHASE_SPEED * deltaTime;
+    placeFlyer(flyer, level, nextX, nextY);
+    if (dx < 0) {
+      flyer.facing = -1;
+    } else if (dx > 0) {
+      flyer.facing = 1;
+    }
+    if (flyer.x < 0) {
+      flyer.x = 0;
+    }
+    if (flyer.y < 0) {
+      flyer.y = 0;
+    }
+    return;
+  }
+
+  placeFlyer(flyer, level, flyer.homeX, hoverY);
 }
 
 export function drawFlyer(ctx, flyer) {
@@ -403,9 +492,12 @@ const HOP_WIDTH = 22;
 const HOP_HEIGHT = 16;
 const HOP_GRAVITY = 1200;
 const HOP_WAIT = 0.22;
-// The two blocks are 75 pixels tall. This jump is lower, but still clears them.
+// The two blocks are 75 pixels tall. The high jump clears them.
 const HOP_VY = -700;
 const HOP_VX = 250;
+// Before the cage drops, this hop stays below the blocks.
+const HOP_VY_LOW = -310;
+const HOP_VX_LOW = 160;
 
 export function createHopper(startX, feetY) {
   return {
@@ -427,9 +519,11 @@ export function createHopper(startX, feetY) {
   };
 }
 
-function startHop(hopper) {
-  hopper.vx = hopper.facing * HOP_VX;
-  hopper.vy = HOP_VY;
+function startHop(hopper, level) {
+  // The high jump starts only after the cage blocks the exit.
+  const free = frogCageClosed(level);
+  hopper.vx = hopper.facing * (free ? HOP_VX : HOP_VX_LOW);
+  hopper.vy = free ? HOP_VY : HOP_VY_LOW;
   hopper.onGround = false;
 }
 
@@ -448,7 +542,7 @@ export function updateHopper(hopper, level, canvasWidth, deltaTime) {
     hopper.vy = 0;
     hopper.wait -= deltaTime;
     if (hopper.wait <= 0) {
-      startHop(hopper);
+      startHop(hopper, level);
     }
     return;
   }
