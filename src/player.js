@@ -1,5 +1,5 @@
-import { dashJustPressed, diveJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=209";
-import { tileBelongsToDoor, tilesTouching } from "./level.js?v=209";
+import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, isSwordHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=231";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=231";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;
@@ -23,12 +23,12 @@ const KNOCKBACK_TIME = 0.09;
 const DASH_SPEED = 720;
 const DASH_TIME = 0.12;
 const DASH_COOLDOWN = 0.4;
-// The dive spell spends this much of the special meter.
-export const DIVE_COST = 5;
-// How fast he drops during the dive.
-const DIVE_SPEED = 620;
-// How long the white shock ring stays after he lands.
-const DIVE_SHOCK = 0.28;
+// Hold X or Z this long, after the crest, to charge the special slash.
+export const SWORD_CHARGE = 0.5;
+// The charged slash spends this much of the special meter.
+export const SWORD_CHARGE_COST = 1;
+// The charged slash stays visible a little longer than a normal slash.
+const CHARGE_SLASH_TIME = 0.22;
 
 export function createPlayer(startX, groundY) {
   return {
@@ -66,12 +66,12 @@ export function createPlayer(startX, groundY) {
     healFlash: 0,
     // True after he picks up the sword from the chest.
     goldSword: false,
-    // The game starts without the second spell. It unlocks after the boss reward.
-    diveSpell: false,
-    diving: false,
-    diveShock: 0,
-    // Set for one frame when the dive hits the floor.
-    diveLanded: false,
+    // True after he picks up the iron crest from the fallen boss.
+    ironCrest: false,
+    // How long X or Z has been held toward a charged slash.
+    swordCharge: 0,
+    // True while the current slash is the charged one.
+    slashCharged: false,
   };
 }
 
@@ -85,9 +85,8 @@ export function placePlayer(player, centerX, feetY) {
   player.airJump = true;
   player.healHold = 0;
   player.healFlash = 0;
-  player.diving = false;
-  player.diveShock = 0;
-  player.diveLanded = false;
+  player.swordCharge = 0;
+  player.slashCharged = false;
 }
 
 export function getPlayerBox(player) {
@@ -127,7 +126,7 @@ export function updateHeal(player, holding, deltaTime) {
 
 // One touch takes one circle. The timer stops the next hit for a moment.
 export function hurtPlayer(player) {
-  if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0 || player.diving) {
+  if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0) {
     return false;
   }
   player.health -= 1;
@@ -170,20 +169,10 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
   const hopping = player.hopTimer > 0;
 
-  if (!hopping && dashJustPressed() && player.dashCooldown <= 0 && !player.diving) {
+  if (!hopping && dashJustPressed() && player.dashCooldown <= 0) {
     player.dashTimer = DASH_TIME;
     player.dashCooldown = DASH_COOLDOWN;
     player.dashDir = player.facing;
-  }
-
-  // In the air, C starts the dive after the spell is learned.
-  if (diveJustPressed() && player.diveSpell && !player.onGround && !player.diving && player.special >= DIVE_COST) {
-    player.special -= DIVE_COST;
-    player.diving = true;
-    player.diveLanded = false;
-    player.dashTimer = 0;
-    player.vy = DIVE_SPEED;
-    player.vx = 0;
   }
 
   let dashing = false;
@@ -198,10 +187,6 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
     player.facing = player.dashDir;
     player.dashTimer -= deltaTime;
     dashing = true;
-  } else if (player.diving) {
-    // Drop straight down. Walking waits until he lands.
-    player.vx = 0;
-    player.vy = DIVE_SPEED;
   } else if (player.knockTimer > 0) {
     // A hit pushes him back for a short moment.
     player.vx = player.knockDir * KNOCKBACK_SPEED;
@@ -217,7 +202,7 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
 
   // On the ground this is the first jump. In the air he has one more.
-  if (!player.diving && jumpJustPressed() && (player.onGround || player.airJump)) {
+  if (jumpJustPressed() && (player.onGround || player.airJump)) {
     if (!player.onGround) {
       player.airJump = false;
     }
@@ -229,12 +214,32 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
 
   const attackDown = !player.onGround && isDownHeld();
+  // Always read the edge, so a later tap still counts.
+  const swordPressed = swordJustPressed();
+  const canCharge = player.ironCrest && player.special >= SWORD_CHARGE_COST;
 
-  if (swordJustPressed() && player.attackCooldown <= 0) {
+  // After the crest, holding X or Z charges. Letting go fires the slash.
+  if (canCharge && isSwordHeld() && player.attackCooldown <= 0 && player.slashTimer <= 0) {
+    player.swordCharge = Math.min(SWORD_CHARGE, player.swordCharge + deltaTime);
+  } else if (player.swordCharge > 0 && !isSwordHeld()) {
+    const full = player.swordCharge >= SWORD_CHARGE;
+    player.swordCharge = 0;
+    if (player.attackCooldown <= 0) {
+      player.slashTimer = full ? CHARGE_SLASH_TIME : SLASH_TIME;
+      player.attackCooldown = SLASH_COOLDOWN;
+      player.slashHasHit = false;
+      player.slashDown = attackDown;
+      player.slashCharged = full;
+      if (full) {
+        player.special -= SWORD_CHARGE_COST;
+      }
+    }
+  } else if (swordPressed && player.attackCooldown <= 0) {
     player.slashTimer = SLASH_TIME;
     player.attackCooldown = SLASH_COOLDOWN;
     player.slashHasHit = false;
     player.slashDown = attackDown;
+    player.slashCharged = false;
   }
 
   if (waveJustPressed()) {
@@ -257,16 +262,6 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
     player.vy = 0;
   } else {
     moveY(player, level, deltaTime);
-  }
-  // Landing ends the dive and starts the shock ring.
-  if (player.diving && player.onGround) {
-    player.diving = false;
-    player.diveShock = DIVE_SHOCK;
-    player.diveLanded = true;
-    player.vy = 0;
-  }
-  if (player.diveShock > 0) {
-    player.diveShock -= deltaTime;
   }
   keepInsideScreen(player, canvasWidth);
   hitStoneWithSlash(player, level);
@@ -301,6 +296,10 @@ function moveX(player, level, deltaTime) {
 
   for (const tile of tilesTouching(level, box)) {
     if (!overlaps(box, tile)) {
+      continue;
+    }
+    // A one-way bar is not a wall. The knight can jump up through it.
+    if (tile.oneWay) {
       continue;
     }
 
@@ -347,7 +346,7 @@ function moveY(player, level, deltaTime) {
       player.vy = 0;
       player.onGround = true;
       box.y = player.y;
-    } else if (player.vy < 0 && wasBelow) {
+    } else if (!tile.oneWay && player.vy < 0 && wasBelow) {
       player.y = tile.y + tile.height;
       player.vy = 0;
       box.y = player.y;
@@ -403,7 +402,8 @@ export function getAttackBox(player) {
     };
   }
 
-  const width = player.goldSword ? 36 : 26;
+  // Charged slash keeps the normal height, but reaches farther.
+  const width = player.slashCharged ? (player.goldSword ? 106 : 96) : (player.goldSword ? 36 : 26);
   const height = 18;
   return {
     x: player.facing > 0 ? player.x + PLAYER_WIDTH - 4 : player.x - width + 4,
@@ -465,19 +465,6 @@ export function drawPlayer(ctx, player) {
   ctx.fillRect(2, 12, 3, 4);
 
   ctx.restore();
-}
-
-// The shock ring around his feet after a dive lands.
-export function getDiveBox(player) {
-  if (player.diveShock <= 0) {
-    return null;
-  }
-  return {
-    x: player.x + PLAYER_WIDTH / 2 - 48,
-    y: player.y + PLAYER_HEIGHT - 28,
-    width: 96,
-    height: 36,
-  };
 }
 
 export function getWaveBox(player, keepAfterHit) {
@@ -559,8 +546,9 @@ export function drawSlash(ctx, player) {
   }
 
   if (player.goldSword) {
-    const swing = Math.min(1, Math.max(0, 1 - player.slashTimer / SLASH_TIME));
-    drawGoldSwing(ctx, player, swing, player.slashDown ? "down" : "side");
+    const swingTime = player.slashCharged ? CHARGE_SLASH_TIME : SLASH_TIME;
+    const swing = Math.min(1, Math.max(0, 1 - player.slashTimer / swingTime));
+    drawGoldSwing(ctx, player, swing, player.slashDown ? "down" : "side", player.slashCharged);
     return;
   }
 
@@ -568,6 +556,9 @@ export function drawSlash(ctx, player) {
   ctx.strokeStyle = "#e6edf3";
   ctx.lineWidth = 3;
   ctx.beginPath();
+  // Charged slash stays the same height, but stretches forward.
+  const reachX = player.slashCharged && !player.slashDown ? 52 : 14;
+  const reachY = 14;
   if (player.slashDown) {
     ctx.translate(player.x + PLAYER_WIDTH / 2, player.y + PLAYER_HEIGHT - 10);
     // Same sword curve as the normal attack, turned to point down.
@@ -576,8 +567,23 @@ export function drawSlash(ctx, player) {
   } else {
     ctx.translate(player.x + PLAYER_WIDTH / 2, player.y + 18);
     ctx.scale(player.facing, 1);
-    ctx.arc(16, 0, 14, -1.1, 1.1);
+    ctx.ellipse(16, 0, reachX, reachY, 0, -1.1, 1.1);
   }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// A white ring grows while the charged slash is held.
+export function drawSwordCharge(ctx, player) {
+  if (player.swordCharge <= 0) {
+    return;
+  }
+  const t = player.swordCharge / SWORD_CHARGE;
+  ctx.save();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(player.x + PLAYER_WIDTH / 2, player.y + 18, 10 + t * 12, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 }
@@ -595,8 +601,14 @@ function drawHeldSword(ctx) {
 }
 
 // The chest sword sweeps through the attack: thick gray, thin yellow edge.
-function drawGoldSwing(ctx, player, swing, aim) {
+function drawGoldSwing(ctx, player, swing, aim, charged) {
   const angle = -0.6 + 2.6 * swing;
+  // Charged side slash keeps the same height, but reaches farther.
+  const stretch = charged && aim === "side";
+  const grayX = stretch ? 80 : 28;
+  const grayY = 28;
+  const yellowX = grayX + 5;
+  const yellowY = grayY + 5;
 
   ctx.save();
   if (aim === "down") {
@@ -617,12 +629,12 @@ function drawGoldSwing(ctx, player, swing, aim) {
   ctx.beginPath();
   ctx.strokeStyle = "#9aa0a6";
   ctx.lineWidth = 8;
-  ctx.arc(0, 0, 28, arcStart, arcEnd);
+  ctx.ellipse(0, 0, grayX, grayY, 0, arcStart, arcEnd);
   ctx.stroke();
   ctx.beginPath();
   ctx.strokeStyle = "#ffe14a";
   ctx.lineWidth = 2;
-  ctx.arc(0, 0, 33, arcStart, arcEnd);
+  ctx.ellipse(0, 0, yellowX, yellowY, 0, arcStart, arcEnd);
   ctx.stroke();
 
   ctx.save();
@@ -633,54 +645,33 @@ function drawGoldSwing(ctx, player, swing, aim) {
   ctx.restore();
 }
 
-// A small dive mark: a shock ring and a point dropping down.
-function drawDiveMark(ctx) {
-  ctx.strokeStyle = "#ffffff";
-  ctx.fillStyle = "#ffffff";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, -1, 6, Math.PI, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-5, -1);
-  ctx.lineTo(0, 8);
-  ctx.lineTo(5, -1);
-  ctx.closePath();
-  ctx.fill();
-}
-
-// The dive spell that floats up after the boss falls.
-export function drawDiveItem(ctx, item) {
+// Sir Ironcrest's crest: an iron diamond with a red plume.
+export function drawIronCrest(ctx, item) {
   const bob = item.vy === 0 ? Math.sin(item.age * 5) * 3 : 0;
   ctx.save();
   ctx.translate(item.x, item.y + bob);
-  drawDiveMark(ctx);
-  ctx.restore();
-}
 
-// White streak while he drops, then a ring when he hits the floor.
-export function drawDive(ctx, player) {
-  if (player.diving) {
-    ctx.save();
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(player.x + 4, player.y + PLAYER_HEIGHT);
-    ctx.lineTo(player.x + 11, player.y + PLAYER_HEIGHT + 16);
-    ctx.lineTo(player.x + 18, player.y + PLAYER_HEIGHT);
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (player.diveShock <= 0) {
-    return;
-  }
-  const t = 1 - player.diveShock / DIVE_SHOCK;
-  ctx.save();
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 2;
+  ctx.fillStyle = "#6e7681";
   ctx.beginPath();
-  ctx.ellipse(player.x + PLAYER_WIDTH / 2, player.y + PLAYER_HEIGHT - 4, 18 + t * 30, 8 + t * 10, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.moveTo(0, -12);
+  ctx.lineTo(12, 0);
+  ctx.lineTo(0, 12);
+  ctx.lineTo(-12, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#8b949e";
+  ctx.beginPath();
+  ctx.moveTo(0, -6);
+  ctx.lineTo(6, 0);
+  ctx.lineTo(0, 6);
+  ctx.lineTo(-6, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#a32030";
+  ctx.fillRect(-2, -20, 4, 8);
+  ctx.fillRect(1, -22, 6, 5);
   ctx.restore();
 }
 

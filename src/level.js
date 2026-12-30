@@ -119,7 +119,10 @@ const HALL = [
 ];
 
 export function createHallRoom() {
-  return buildLevel(HALL);
+  const level = buildLevel(HALL);
+  // Cloth banners hang on the hall walls. They are not solid.
+  level.hallBanners = true;
+  return level;
 }
 
 // True after the chest sword has opened this room's stone door.
@@ -544,7 +547,21 @@ export function tilesTouching(level, box) {
     }
   }
 
+  // The hall chandelier is a thin iron bar the knight can stand on.
+  if (level.hallBanners) {
+    const bar = chandelierBar();
+    if (overlapsBox(box, bar)) {
+      tiles.push(bar);
+    }
+  }
+
   return tiles;
+}
+
+// Top of the iron arms. Higher in the hall, still a place the knight can stand.
+function chandelierBar() {
+  // oneWay lets the knight jump up through it and land on top.
+  return { x: 342, y: 200, width: 116, height: 6, oneWay: true };
 }
 
 // Solid parts of the throne: the tall back and the base. The seat stays open.
@@ -1051,6 +1068,57 @@ function drawSpike(ctx, x, y, pointingDown) {
   ctx.fill();
 }
 
+// A tall cloth banner with a stone rod and a pointed tip.
+function drawBanner(ctx, x, y, cloth, stripe) {
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(x - 4, y, 30, 4);
+  ctx.fillStyle = cloth;
+  ctx.fillRect(x, y + 4, 22, 78);
+  ctx.beginPath();
+  ctx.moveTo(x, y + 82);
+  ctx.lineTo(x + 11, y + 98);
+  ctx.lineTo(x + 22, y + 82);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = stripe;
+  ctx.fillRect(x + 8, y + 18, 6, 42);
+}
+
+function drawHallBanners(ctx) {
+  // Red on the left wall, gold on the right wall. Both sit above the throne and the door.
+  drawBanner(ctx, 36, 56, "#a32030", "#e6c35c");
+  drawBanner(ctx, 742, 56, "#e6c35c", "#a32030");
+}
+
+// An iron chandelier with three candles. It hangs in the middle of the hall.
+function drawHallChandelier(ctx) {
+  const cx = 400;
+  const bar = chandelierBar();
+  // The chain reaches the iron bar the knight can stand on.
+  ctx.fillStyle = "#8b949e";
+  ctx.fillRect(cx - 2, 36, 4, bar.y - 50);
+  ctx.fillRect(cx - 12, bar.y - 16, 24, 6);
+  // Wider iron arms.
+  ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
+  ctx.fillRect(cx - 36, bar.y - 8, 6, 18);
+  ctx.fillRect(cx + 30, bar.y - 8, 6, 18);
+  ctx.fillStyle = "#e6c35c";
+  ctx.fillRect(cx - 7, bar.y - 6, 14, 14);
+
+  const candles = [cx - 54, cx, cx + 54];
+  for (const x of candles) {
+    ctx.fillStyle = "#e6edf3";
+    ctx.fillRect(x - 5, bar.y + 6, 10, 18);
+    ctx.fillStyle = "#ffe14a";
+    ctx.beginPath();
+    ctx.moveTo(x, bar.y - 10);
+    ctx.lineTo(x + 6, bar.y + 6);
+    ctx.lineTo(x - 6, bar.y + 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
 // Dark bars with a lighter metal edge, so the closed exit looks like a cage.
 function drawCageBars(ctx, x, y) {
   ctx.fillStyle = "#161b22";
@@ -1168,5 +1236,10 @@ export function drawLevel(ctx, level) {
         ctx.fillRect(x, y, TILE_SIZE, 4);
       }
     }
+  }
+
+  if (level.hallBanners) {
+    drawHallBanners(ctx);
+    drawHallChandelier(ctx);
   }
 }

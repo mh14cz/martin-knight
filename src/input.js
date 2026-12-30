@@ -7,7 +7,8 @@ let waveWasHeld = false;
 let respawnWasHeld = false;
 let dashWasHeld = false;
 let betterSwordWasHeld = false;
-let diveWasHeld = false;
+let lightningKeyWasHeld = false;
+let ballKeyWasHeld = false;
 let mouseDown = false;
 let rightMouseDown = false;
 let rightMouseWasDown = false;
@@ -59,7 +60,8 @@ function releaseControls() {
   respawnWasHeld = false;
   dashWasHeld = false;
   betterSwordWasHeld = false;
-  diveWasHeld = false;
+  lightningKeyWasHeld = false;
+  ballKeyWasHeld = false;
   rightMouseWasDown = false;
 }
 
@@ -94,10 +96,15 @@ export function jumpJustPressed() {
 }
 
 export function swordJustPressed() {
-  const heldNow = held.has("KeyX") || held.has("KeyZ");
+  const heldNow = isSwordHeld();
   const pressed = heldNow && !swordWasHeld;
   swordWasHeld = heldNow;
   return pressed;
+}
+
+// True the whole time X or Z is held down.
+export function isSwordHeld() {
+  return held.has("KeyX") || held.has("KeyZ");
 }
 
 export function waveJustPressed() {
@@ -129,11 +136,19 @@ export function betterSwordJustPressed() {
   return pressed;
 }
 
-// True only on the frame the C key goes down, for the dive spell.
-export function diveJustPressed() {
-  const heldNow = held.has("KeyC");
-  const pressed = heldNow && !diveWasHeld;
-  diveWasHeld = heldNow;
+// True only on the frame the 2 key goes down.
+export function lightningKeyJustPressed() {
+  const heldNow = held.has("Digit2") || held.has("Numpad2");
+  const pressed = heldNow && !lightningKeyWasHeld;
+  lightningKeyWasHeld = heldNow;
+  return pressed;
+}
+
+// True only on the frame the 3 key goes down.
+export function ballKeyJustPressed() {
+  const heldNow = held.has("Digit3") || held.has("Numpad3");
+  const pressed = heldNow && !ballKeyWasHeld;
+  ballKeyWasHeld = heldNow;
   return pressed;
 }
 

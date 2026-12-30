@@ -1,4 +1,4 @@
-import { frogCageClosed, tilesTouching } from "./level.js?v=209";
+import { frogCageClosed, tilesTouching } from "./level.js?v=231";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
