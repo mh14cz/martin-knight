@@ -1,5 +1,5 @@
-import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, isSwordHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=231";
-import { tileBelongsToDoor, tilesTouching } from "./level.js?v=231";
+import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, isSwordHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=234";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=234";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;

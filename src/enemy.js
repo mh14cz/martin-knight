@@ -1,4 +1,4 @@
-import { frogCageClosed, tilesTouching } from "./level.js?v=231";
+import { frogCageClosed, tilesTouching } from "./level.js?v=234";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -669,6 +669,12 @@ const STAND_TIME = 0.45;
 const PACE_SPEED = 70;
 const PACE_LEFT = 132;
 const PACE_RIGHT = 300;
+// Far enough right that he can stand under the chandelier.
+const PACE_UNDER = 400;
+// The hall chandelier bar. The knight can stand on it.
+const CHANDELIER_X = 342;
+const CHANDELIER_Y = 200;
+const CHANDELIER_W = 116;
 const CLOSE_GAP = 80;
 const PLAYER_WIDTH = 22;
 const SWING_TIME = 0.28;
@@ -712,10 +718,12 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
   // Once he is up, he shuffles in short random steps.
   if (!boss.pacing) {
     boss.pacing = true;
-    pickShuffle(boss, playerX);
+    pickShuffle(boss, playerX, playerY);
   }
-  const close = playerIsClose(boss, playerX);
-  const far = playerIsFar(boss, playerX);
+  // Shuffle under the chandelier only when the knight is lined up with it and high enough.
+  const onChandelier = playerHighAtChandelier(playerX, playerY);
+  const close = !onChandelier && playerIsClose(boss, playerX);
+  const far = !onChandelier && playerIsFar(boss, playerX);
   if (boss.swingCooldown > 0) {
     boss.swingCooldown -= deltaTime;
   }
@@ -761,7 +769,7 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     boss.vx = 0;
   } else if (close && Math.sign(boss.vx) !== Math.sign(awayFromPlayer(boss, playerX))) {
     // As soon as the knight is close, start a step away from him.
-    pickShuffle(boss, playerX);
+    pickShuffle(boss, playerX, playerY);
   }
   boss.shuffleTimer -= deltaTime;
   if (boss.vx !== 0) {
@@ -770,8 +778,9 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
   boss.x += boss.vx * deltaTime;
   boss.y = 400 - boss.height;
   let hitEdge = false;
-  if (boss.x > PACE_RIGHT) {
-    boss.x = PACE_RIGHT;
+  const rightEdge = onChandelier ? PACE_UNDER : PACE_RIGHT;
+  if (boss.x > rightEdge) {
+    boss.x = rightEdge;
     hitEdge = true;
   } else if (boss.x < PACE_LEFT) {
     boss.x = PACE_LEFT;
@@ -786,7 +795,7 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     boss.vx = boss.x <= PACE_LEFT ? PACE_SPEED : -PACE_SPEED;
     boss.shuffleTimer = 0.22 + Math.random() * 0.4;
   } else if (boss.swingTimer <= 0 && boss.chargeTimer <= 0 && boss.shuffleTimer <= 0) {
-    pickShuffle(boss, playerX);
+    pickShuffle(boss, playerX, playerY);
   }
   if (boss.chargeTimer > 0) {
     boss.vx = 0;
@@ -932,6 +941,10 @@ export function bossSwingHits(boss, playerBox) {
   if (swung < 0.28 || swung > 0.82) {
     return false;
   }
+  // The upward jab cannot reach a knight standing on the chandelier.
+  if (boss.swingUp && playerOnChandelier(playerBox.x, playerBox.y)) {
+    return false;
+  }
   const box = boss.swingUp
     ? {
       x: boss.x - 16,
@@ -1025,8 +1038,37 @@ function awayFromPlayer(boss, playerX) {
   return playerCenter < bossCenter ? PACE_SPEED : -PACE_SPEED;
 }
 
+// True when the knight's feet are on the chandelier bar.
+function playerOnChandelier(playerX, playerY) {
+  const feet = playerY + 36;
+  return Math.abs(feet - CHANDELIER_Y) <= 4 && playerAtChandelierX(playerX);
+}
+
+// Same x as the chandelier, and the same height or higher.
+function playerHighAtChandelier(playerX, playerY) {
+  const feet = playerY + 36;
+  return playerAtChandelierX(playerX) && feet <= CHANDELIER_Y + 4;
+}
+
+function playerAtChandelierX(playerX) {
+  const playerRight = playerX + PLAYER_WIDTH;
+  return playerX < CHANDELIER_X + CHANDELIER_W && playerRight > CHANDELIER_X;
+}
+
 // Pick a short step. If the knight is close, the step goes away from him.
-function pickShuffle(boss, playerX) {
+function pickShuffle(boss, playerX, playerY) {
+  if (playerHighAtChandelier(playerX, playerY)) {
+    const bossCenter = boss.x + boss.width / 2;
+    // Walk under the chandelier, then keep shuffling there.
+    if (bossCenter < 370 || bossCenter > 430) {
+      boss.vx = bossCenter < 400 ? PACE_SPEED : -PACE_SPEED;
+      boss.shuffleTimer = 0.28 + Math.random() * 0.2;
+      return;
+    }
+    boss.vx = Math.random() < 0.5 ? PACE_SPEED : -PACE_SPEED;
+    boss.shuffleTimer = 0.16 + Math.random() * 0.2;
+    return;
+  }
   if (playerIsClose(boss, playerX)) {
     boss.vx = awayFromPlayer(boss, playerX);
     boss.shuffleTimer = 0.16 + Math.random() * 0.18;
