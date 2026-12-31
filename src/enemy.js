@@ -1,4 +1,4 @@
-import { frogCageClosed, tilesTouching } from "./level.js?v=234";
+import { frogCageClosed, tilesTouching } from "./level.js?v=251";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -44,8 +44,12 @@ export function respawnEnemy(enemy) {
     enemy.swingUp = false;
     enemy.chargeTimer = 0;
     enemy.shotCooldown = 0;
-    enemy.shot = null;
+    enemy.shots = [];
     enemy.throwTimer = 0;
+    enemy.healing = false;
+    enemy.healHold = 0;
+    enemy.healCount = 0;
+    enemy.angry = false;
     enemy.vx = 0;
     enemy.x = enemy.seatX;
     enemy.y = enemy.seatY - enemy.height;
@@ -658,8 +662,15 @@ export function createBoss(startX, seatY) {
     swingUp: false,
     chargeTimer: 0,
     shotCooldown: 0,
-    shot: null,
+    shots: [],
     throwTimer: 0,
+    // True while he stands still and puts health back.
+    healing: false,
+    healHold: 0,
+    // How many times he has healed in this fight.
+    healCount: 0,
+    // True after the knight sits on his throne.
+    angry: false,
     seatX: startX,
     seatY: seatY,
   };
@@ -686,18 +697,22 @@ const CHARGE_TIME = 0.55;
 const SHOT_SPEED = 300;
 const SHOT_COOLDOWN = 1.1;
 const THROW_TIME = 0.2;
+// The lower his health, the more times he can heal back to full.
+const HEAL_AT = 6;
+const HEAL_FLASH = 0.4;
 
 // After the knight walks past the first third, the boss rises out of the chair.
 export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) {
   if (boss.health <= 0) {
-    boss.shot = null;
+    boss.shots = [];
     boss.chargeTimer = 0;
+    boss.healing = false;
     return;
   }
   // Always look toward the knight, even while sitting.
   facePlayer(boss, playerX);
   // The knight enters from the right door, so the first third is the right side.
-  if (!boss.standing && playerX < roomWidth * 2 / 3) {
+  if (!boss.standing && (boss.angry || playerX < roomWidth * 2 / 3)) {
     boss.standing = true;
     boss.rise = 0;
   }
@@ -720,10 +735,37 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     boss.pacing = true;
     pickShuffle(boss, playerX, playerY);
   }
+  // The plus stays up for a moment after the health jumps back to full.
+  if (boss.healing) {
+    boss.vx = 0;
+    boss.healHold -= deltaTime;
+    if (boss.healHold <= 0) {
+      boss.healing = false;
+    }
+    facePlayer(boss, playerX);
+    updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime);
+    return;
+  }
+  if (boss.healCount < healLimit(boss.health, boss.angry)
+    && boss.swingTimer <= 0 && boss.chargeTimer <= 0) {
+    // One heal puts every health pip back.
+    boss.health = boss.maxHealth;
+    boss.healing = true;
+    boss.healHold = HEAL_FLASH;
+    boss.healCount += 1;
+    boss.vx = 0;
+    facePlayer(boss, playerX);
+    return;
+  }
   // Shuffle under the chandelier only when the knight is lined up with it and high enough.
   const onChandelier = playerHighAtChandelier(playerX, playerY);
   const close = !onChandelier && playerIsClose(boss, playerX);
   const far = !onChandelier && playerIsFar(boss, playerX);
+  // Angry, he moves and attacks faster.
+  const paceSpeed = boss.angry ? 110 : PACE_SPEED;
+  const swingWait = boss.angry ? 0.4 : SWING_COOLDOWN;
+  const shotWait = boss.angry ? 0.7 : SHOT_COOLDOWN;
+  const chargeWait = boss.angry ? 0.35 : CHARGE_TIME;
   if (boss.swingCooldown > 0) {
     boss.swingCooldown -= deltaTime;
   }
@@ -744,11 +786,11 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
         boss.chargeTimer = 0;
         fireBossShot(boss, playerX, playerY);
         boss.throwTimer = THROW_TIME;
-        boss.shotCooldown = SHOT_COOLDOWN;
+        boss.shotCooldown = shotWait;
       }
     }
-  } else if (far && boss.swingTimer <= 0 && boss.shotCooldown <= 0 && !boss.shot) {
-    boss.chargeTimer = CHARGE_TIME;
+  } else if (far && boss.swingTimer <= 0 && boss.shotCooldown <= 0 && boss.shots.length === 0) {
+    boss.chargeTimer = chargeWait;
     boss.vx = 0;
   }
   // Close to the knight, he swings. He stands still for that short swing.
@@ -757,7 +799,7 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     boss.vx = 0;
     if (boss.swingTimer <= 0) {
       boss.swingTimer = 0;
-      boss.swingCooldown = SWING_COOLDOWN;
+      boss.swingCooldown = swingWait;
     }
   } else if ((close || playerIsAbove(boss, playerX, playerY)) && boss.swingCooldown <= 0 && !far) {
     boss.swingHasHit = false;
@@ -775,7 +817,9 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
   if (boss.vx !== 0) {
     boss.walkTime += deltaTime;
   }
-  boss.x += boss.vx * deltaTime;
+  // Angry steps use the faster pace. The shuffle still stores the normal sign.
+  const stepSpeed = boss.vx === 0 ? 0 : Math.sign(boss.vx) * paceSpeed;
+  boss.x += stepSpeed * deltaTime;
   boss.y = 400 - boss.height;
   let hitEdge = false;
   const rightEdge = onChandelier ? PACE_UNDER : PACE_RIGHT;
@@ -804,6 +848,22 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
   updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime);
 }
 
+// 6 health allows 1 heal, 4 allows 2, and 2 allows 3.
+// The red angry boss gets one extra heal at each step.
+function healLimit(health, angry) {
+  const extra = angry ? 1 : 0;
+  if (health <= 2) {
+    return 3 + extra;
+  }
+  if (health <= 4) {
+    return 2 + extra;
+  }
+  if (health <= HEAL_AT) {
+    return 1 + extra;
+  }
+  return 0;
+}
+
 function playerIsFar(boss, playerX) {
   const bossRight = boss.x + boss.width;
   const playerRight = playerX + PLAYER_WIDTH;
@@ -816,7 +876,7 @@ function playerIsFar(boss, playerX) {
   return gap > FAR_GAP;
 }
 
-function fireBossShot(boss, playerX, playerY) {
+function makeBossShot(boss, playerX, playerY, angleOffset) {
   const dir = boss.facing >= 0 ? 1 : -1;
   const startX = dir > 0 ? boss.x + boss.width : boss.x - 18;
   // Start low, then aim at the middle of the knight.
@@ -826,52 +886,61 @@ function fireBossShot(boss, playerX, playerY) {
   const dx = targetX - startX;
   const dy = targetY - startY;
   const dist = Math.hypot(dx, dy) || 1;
-  boss.shot = {
+  const angle = Math.atan2(dy, dx) + angleOffset;
+  return {
     x: startX,
     y: startY,
-    vx: (dx / dist) * SHOT_SPEED,
-    vy: (dy / dist) * SHOT_SPEED,
+    vx: Math.cos(angle) * SHOT_SPEED,
+    vy: Math.sin(angle) * SHOT_SPEED,
     width: 34,
     height: 8,
-    angle: Math.atan2(dy, dx),
+    angle,
   };
 }
 
+function fireBossShot(boss, playerX, playerY) {
+  // Angry, he throws a fan of three spears. Otherwise he throws one.
+  const offsets = boss.angry ? [-0.32, 0, 0.32] : [0];
+  boss.shots = offsets.map((offset) => makeBossShot(boss, playerX, playerY, offset));
+}
+
 function updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime) {
-  if (!boss.shot) {
+  if (boss.shots.length === 0) {
     return;
   }
-  const shot = boss.shot;
-  // Bend a little toward the knight, so the path curves instead of staying straight.
-  const targetX = playerX + PLAYER_WIDTH / 2;
-  const targetY = playerY + 18;
-  const dx = targetX - (shot.x + shot.width / 2);
-  const dy = targetY - (shot.y + shot.height / 2);
-  const dist = Math.hypot(dx, dy) || 1;
-  const wantVx = (dx / dist) * SHOT_SPEED;
-  const wantVy = (dy / dist) * SHOT_SPEED;
-  const turn = Math.min(1, 1.6 * deltaTime);
-  shot.vx += (wantVx - shot.vx) * turn;
-  shot.vy += (wantVy - shot.vy) * turn;
-  const speed = Math.hypot(shot.vx, shot.vy) || 1;
-  shot.vx = (shot.vx / speed) * SHOT_SPEED;
-  shot.vy = (shot.vy / speed) * SHOT_SPEED;
-  shot.angle = Math.atan2(shot.vy, shot.vx);
-  shot.x += shot.vx * deltaTime;
-  shot.y += shot.vy * deltaTime;
-  // A wall, the floor, the door, or the throne breaks the shot.
-  if (level && shotHitsSurface(level, shot)) {
-    explodeAt(shot.x + shot.width / 2, shot.y + shot.height / 2);
-    boss.shot = null;
-    return;
+  const kept = [];
+  for (const shot of boss.shots) {
+    // Bend a little toward the knight, so the path curves instead of staying straight.
+    const targetX = playerX + PLAYER_WIDTH / 2;
+    const targetY = playerY + 18;
+    const dx = targetX - (shot.x + shot.width / 2);
+    const dy = targetY - (shot.y + shot.height / 2);
+    const dist = Math.hypot(dx, dy) || 1;
+    const wantVx = (dx / dist) * SHOT_SPEED;
+    const wantVy = (dy / dist) * SHOT_SPEED;
+    const turn = Math.min(1, 1.6 * deltaTime);
+    shot.vx += (wantVx - shot.vx) * turn;
+    shot.vy += (wantVy - shot.vy) * turn;
+    const speed = Math.hypot(shot.vx, shot.vy) || 1;
+    shot.vx = (shot.vx / speed) * SHOT_SPEED;
+    shot.vy = (shot.vy / speed) * SHOT_SPEED;
+    shot.angle = Math.atan2(shot.vy, shot.vx);
+    shot.x += shot.vx * deltaTime;
+    shot.y += shot.vy * deltaTime;
+    // A wall, the floor, the door, or the throne breaks the shot.
+    if (level && shotHitsSurface(level, shot)) {
+      explodeAt(shot.x + shot.width / 2, shot.y + shot.height / 2);
+      continue;
+    }
+    const gone = shot.x + shot.width < 0
+      || shot.x > roomWidth
+      || shot.y + shot.height < 0
+      || shot.y > 450;
+    if (!gone) {
+      kept.push(shot);
+    }
   }
-  const gone = boss.shot.x + boss.shot.width < 0
-    || boss.shot.x > roomWidth
-    || boss.shot.y + boss.shot.height < 0
-    || boss.shot.y > 450;
-  if (gone) {
-    boss.shot = null;
-  }
+  boss.shots = kept;
 }
 
 function shotHitsSurface(level, shot) {
@@ -891,27 +960,30 @@ function shotHitsSurface(level, shot) {
 
 // The long shot hurts the knight once, then disappears.
 export function bossShotHits(boss, playerBox) {
-  const shot = boss.shot;
-  if (!shot) {
-    return false;
+  let hitAny = false;
+  const kept = [];
+  for (const shot of boss.shots) {
+    const hit = shot.x < playerBox.x + playerBox.width
+      && shot.x + shot.width > playerBox.x
+      && shot.y < playerBox.y + playerBox.height
+      && shot.y + shot.height > playerBox.y;
+    if (hit) {
+      hitAny = true;
+    } else {
+      kept.push(shot);
+    }
   }
-  const hit = shot.x < playerBox.x + playerBox.width
-    && shot.x + shot.width > playerBox.x
-    && shot.y < playerBox.y + playerBox.height
-    && shot.y + shot.height > playerBox.y;
-  if (hit) {
-    boss.shot = null;
-  }
-  return hit;
+  boss.shots = kept;
+  return hitAny;
 }
 
-function drawSpear(ctx) {
-  // Brown shaft, gold collar, and a white point.
-  ctx.fillStyle = "#8a5a2b";
+function drawSpear(ctx, angry) {
+  // Brown shaft, gold collar, and a white point. Angry, the spear turns reddish.
+  ctx.fillStyle = angry ? "#7a3030" : "#8a5a2b";
   ctx.fillRect(-16, -2, 22, 4);
-  ctx.fillStyle = "#e6c35c";
+  ctx.fillStyle = angry ? "#c45a4a" : "#e6c35c";
   ctx.fillRect(4, -3, 4, 6);
-  ctx.fillStyle = "#e6edf3";
+  ctx.fillStyle = angry ? "#e07070" : "#e6edf3";
   ctx.beginPath();
   ctx.moveTo(8, -4);
   ctx.lineTo(18, 0);
@@ -921,15 +993,65 @@ function drawSpear(ctx) {
 }
 
 export function drawBossShot(ctx, boss) {
-  if (!boss.shot) {
-    return;
+  for (const shot of boss.shots) {
+    ctx.save();
+    ctx.translate(shot.x + shot.width / 2, shot.y + shot.height / 2);
+    ctx.rotate(shot.angle || 0);
+    drawSpear(ctx, boss.angry);
+    ctx.restore();
   }
-  const shot = boss.shot;
-  ctx.save();
-  ctx.translate(shot.x + shot.width / 2, shot.y + shot.height / 2);
-  ctx.rotate(shot.angle || 0);
-  drawSpear(ctx);
-  ctx.restore();
+}
+
+// The swing box, only while the blade can hurt the knight.
+function bossSwingBox(boss) {
+  if (boss.swingTimer <= 0 || boss.swingHasHit) {
+    return null;
+  }
+  const swung = swingProgress(boss);
+  if (swung < 0.28 || swung > 0.82) {
+    return null;
+  }
+  if (boss.swingUp) {
+    return {
+      x: boss.x - 16,
+      y: boss.y - 126,
+      width: boss.width + 32,
+      height: 146,
+    };
+  }
+  return swordBox(boss);
+}
+
+// True when a player attack meets the boss attack on the frame it would hit.
+export function bossAttackClash(boss, playerBox, attackBoxes) {
+  const swingBox = bossSwingBox(boss);
+  const swingWouldHit = swingBox
+    && boxesOverlap(swingBox, playerBox)
+    && !(boss.swingUp && playerOnChandelier(playerBox.x, playerBox.y));
+  let swing = false;
+  let shot = false;
+  for (const attack of attackBoxes) {
+    if (!attack) {
+      continue;
+    }
+    if (swingWouldHit && boxesOverlap(attack, swingBox)) {
+      swing = true;
+    }
+    for (const spear of boss.shots) {
+      if (boxesOverlap(spear, playerBox) && boxesOverlap(attack, spear)) {
+        shot = true;
+      }
+    }
+  }
+  if (!swing && !shot) {
+    return null;
+  }
+  return { swing, shot };
+}
+
+export function cancelBossSwing(boss) {
+  boss.swingTimer = 0;
+  boss.swingHasHit = true;
 }
 
 // The blade reaches in front of him during the middle of the swing.
@@ -945,18 +1067,11 @@ export function bossSwingHits(boss, playerBox) {
   if (boss.swingUp && playerOnChandelier(playerBox.x, playerBox.y)) {
     return false;
   }
-  const box = boss.swingUp
-    ? {
-      x: boss.x - 16,
-      y: boss.y - 126,
-      width: boss.width + 32,
-      height: 146,
-    }
-    : swordBox(boss);
-  const hit = box.x < playerBox.x + playerBox.width
-    && box.x + box.width > playerBox.x
-    && box.y < playerBox.y + playerBox.height
-    && box.y + box.height > playerBox.y;
+  const box = bossSwingBox(boss);
+  if (!box) {
+    return false;
+  }
+  const hit = boxesOverlap(box, playerBox);
   if (hit) {
     boss.swingHasHit = true;
   }
@@ -1107,17 +1222,18 @@ export function drawBoss(ctx, boss) {
   const step = boss.pacing ? Math.sin(boss.walkTime * 10) * 3 : 0;
   const backX = -12 + bend * 6 - step;
   const frontX = 4 + bend * 10 + step;
-  ctx.fillStyle = "#3d4652";
+  // Angry, the steel turns reddish.
+  ctx.fillStyle = boss.angry ? "#6e2430" : "#3d4652";
   ctx.fillRect(backX, -22, 10, 22);
   ctx.fillRect(frontX, -22, 10, 22);
-  ctx.fillStyle = "#8b949e";
+  ctx.fillStyle = boss.angry ? "#a34a52" : "#8b949e";
   ctx.fillRect(backX, -4, 10, 3);
   ctx.fillRect(frontX, -4, 10, 3);
 
   // Steel breastplate with gold edges.
-  ctx.fillStyle = "#484f58";
+  ctx.fillStyle = boss.angry ? "#8a2434" : "#484f58";
   ctx.fillRect(-14, -44, 28, 28);
-  ctx.fillStyle = "#6e7681";
+  ctx.fillStyle = boss.angry ? "#a33a48" : "#6e7681";
   ctx.fillRect(-11, -41, 22, 18);
   ctx.fillStyle = "#e6c35c";
   ctx.fillRect(-14, -44, 28, 3);
@@ -1125,7 +1241,7 @@ export function drawBoss(ctx, boss) {
   ctx.fillRect(-2, -40, 4, 18);
 
   // Wide shoulder plates.
-  ctx.fillStyle = "#3d4652";
+  ctx.fillStyle = boss.angry ? "#6e2430" : "#3d4652";
   ctx.fillRect(-20, -46, 10, 10);
   ctx.fillRect(10, -46, 12, 10);
   ctx.fillStyle = "#e6c35c";
@@ -1133,9 +1249,9 @@ export function drawBoss(ctx, boss) {
   ctx.fillRect(10, -46, 12, 2);
 
   // Knight helmet with a visor slit.
-  ctx.fillStyle = "#6e7681";
+  ctx.fillStyle = boss.angry ? "#8a3040" : "#6e7681";
   ctx.fillRect(-10, -60, 20, 18);
-  ctx.fillStyle = "#8b949e";
+  ctx.fillStyle = boss.angry ? "#b04a56" : "#8b949e";
   ctx.fillRect(-10, -60, 20, 3);
   ctx.fillStyle = "#1a100c";
   ctx.fillRect(-6, -52, 14, 3);
@@ -1155,9 +1271,9 @@ export function drawBoss(ctx, boss) {
     : 0;
   const throwing = boss.chargeTimer > 0 || boss.throwTimer > 0;
   const spearUp = boss.swingTimer > 0 && boss.swingUp;
-  ctx.fillStyle = "#6e7681";
+  ctx.fillStyle = boss.angry ? "#8a3040" : "#6e7681";
   ctx.fillRect(13, -26, 11, 8);
-  ctx.fillStyle = "#8b949e";
+  ctx.fillStyle = boss.angry ? "#b04a56" : "#8b949e";
   ctx.fillRect(13, -26, 11, 2);
   if (spearUp) {
     // Jab the spear straight up, then pull it back.
@@ -1165,7 +1281,7 @@ export function drawBoss(ctx, boss) {
     ctx.save();
     ctx.translate(16, -28 - jab * 54);
     ctx.rotate(-Math.PI / 2);
-    drawSpear(ctx);
+    drawSpear(ctx, boss.angry);
     ctx.restore();
   } else if (throwing) {
     // Pull the spear back while charging, then thrust it forward.
@@ -1175,7 +1291,7 @@ export function drawBoss(ctx, boss) {
     ctx.save();
     ctx.translate(16, -24);
     ctx.rotate(spearAngle);
-    drawSpear(ctx);
+    drawSpear(ctx, boss.angry);
     ctx.restore();
   } else {
     // The swing uses a longer blade, so the attack reads as bigger.
@@ -1183,11 +1299,11 @@ export function drawBoss(ctx, boss) {
     ctx.save();
     ctx.translate(18, -22);
     ctx.rotate(swingAngle);
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = boss.angry ? "#e07070" : "#e6edf3";
     ctx.fillRect(-1, -8 - blade, 4, blade);
-    ctx.fillStyle = "#e6c35c";
+    ctx.fillStyle = boss.angry ? "#c45a4a" : "#e6c35c";
     ctx.fillRect(-6, -9, 13, 3);
-    ctx.fillStyle = "#8a5a2b";
+    ctx.fillStyle = boss.angry ? "#7a3030" : "#8a5a2b";
     ctx.fillRect(-2, -6, 5, 12);
     ctx.restore();
   }
@@ -1198,6 +1314,14 @@ export function drawBoss(ctx, boss) {
   ctx.font = "11px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText("Sir Ironcrest", boss.x + boss.width / 2, boss.y - 48);
+  // A white plus shows while he is healing.
+  if (boss.healing) {
+    const px = boss.x + boss.width / 2;
+    const py = boss.y - 62;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(px - 2, py - 7, 4, 14);
+    ctx.fillRect(px - 7, py - 2, 14, 4);
+  }
   ctx.textAlign = "left";
 }
 

@@ -1,8 +1,8 @@
-import { bossShotHits, bossSwingHits, bounceBug, bugTouches, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=234";
-import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, firstFrogPillar, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateDoorShake, useSwitch } from "./level.js?v=234";
-import { BALL_CHARGE, bouncePlayer, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawIronCrest, drawPlayer, drawSlash, drawSwordCharge, drawSwordItem, drawWave } from "./player.js?v=234";
-import { ballKeyJustPressed, betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, lightningKeyJustPressed, respawnJustPressed } from "./input.js?v=234";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=234";
+import { bossAttackClash, bossShotHits, bossSwingHits, bounceBug, bugTouches, cancelBossSwing, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=251";
+import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, firstFrogPillar, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, knightOnChandelier, knightOnThrone, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateChandelierShake, updateDoorShake, useSwitch } from "./level.js?v=251";
+import { BALL_CHARGE, bouncePlayer, cancelPlayerAttack, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawIronCrest, drawPlayer, drawSlash, drawSwordCharge, drawSwordItem, drawWave } from "./player.js?v=251";
+import { ballKeyJustPressed, betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, lightningKeyJustPressed, respawnJustPressed } from "./input.js?v=251";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=251";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -510,6 +510,10 @@ function frame(now) {
   }
   if (room === hallRoom && boss.health > 0) {
     const wasStanding = boss.standing;
+    // Sitting on his throne makes him angry for the rest of the fight.
+    if (knightOnThrone(getPlayerBox(player))) {
+      boss.angry = true;
+    }
     updateBoss(boss, player.x, player.y, hallRoom, canvas.width, deltaTime);
     // The fight starts when he stands, and the door shuts behind the knight.
     if (!wasStanding && boss.standing) {
@@ -635,6 +639,11 @@ function frame(now) {
   updateHeal(player, isLeftMouseHeld(), deltaTime);
 
   const playerBox = getPlayerBox(player);
+  // In the hall, standing on the chandelier makes every attack miss.
+  player.onChandelier = room === hallRoom && knightOnChandelier(playerBox);
+  if (room === hallRoom) {
+    updateChandelierShake(hallRoom, player.onChandelier, deltaTime);
+  }
   useSwitch(room, playerBox);
   if (touchesSpike(room, playerBox)) {
     hurtPlayer(player);
@@ -682,8 +691,24 @@ function frame(now) {
       continue;
     }
 
-    const slashHit = slashBox && !player.slashHasHit && bugTouches(bug, slashBox);
-    const waveHit = waveBox && !player.waveHasHit && bugTouches(bug, waveBox);
+    // Same frame the boss attack would hit: if the knight's attack meets it, both stop.
+    let clashed = false;
+    if (bug.kind === "boss" && bug.health > 0) {
+      const clash = bossAttackClash(bug, playerBox, [slashBox, waveBox]);
+      if (clash) {
+        clashed = true;
+        cancelPlayerAttack(player);
+        if (clash.swing) {
+          cancelBossSwing(bug);
+        }
+        if (clash.shot) {
+          bug.shots = [];
+        }
+      }
+    }
+
+    const slashHit = !clashed && slashBox && !player.slashHasHit && bugTouches(bug, slashBox);
+    const waveHit = !clashed && waveBox && !player.waveHasHit && bugTouches(bug, waveBox);
     const downSlashHit = player.slashDown && slashHit;
     const downWaveHit = player.waveDown && waveHit;
 
@@ -728,12 +753,14 @@ function frame(now) {
       }
     }
     // A boss swing can reach the knight even before their bodies touch.
-    if (bug.kind === "boss" && bug.health > 0 && bossSwingHits(bug, playerBox)) {
-      if (hurtPlayer(player)) {
+    if (!clashed && bug.kind === "boss" && bug.health > 0 && bossSwingHits(bug, playerBox)) {
+      // The angry red sword takes two hearts. A spear still takes one.
+      const damage = bug.angry && !bug.swingUp ? 2 : 1;
+      if (hurtPlayer(player, damage)) {
         shoveFromBoss(player, bug);
       }
     }
-    if (bug.kind === "boss" && bug.health > 0 && bossShotHits(bug, playerBox)) {
+    if (!clashed && bug.kind === "boss" && bug.health > 0 && bossShotHits(bug, playerBox)) {
       if (hurtPlayer(player)) {
         shoveFromBoss(player, bug);
       }
@@ -778,6 +805,8 @@ function frame(now) {
     placePlayer(player, spot.centerX, spot.top);
     player.health = 8;
     player.hurtTimer = 0;
+    // Dying calms the boss, so his armor and weapons go back to normal.
+    boss.angry = false;
   }
 
   drawCave();

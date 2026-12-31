@@ -1,5 +1,5 @@
-import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, isSwordHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=234";
-import { tileBelongsToDoor, tilesTouching } from "./level.js?v=234";
+import { dashJustPressed, isLeftHeld, isRightHeld, isJumpHeld, isDownHeld, isUpHeld, isSwordHeld, jumpJustPressed, swordJustPressed, waveJustPressed } from "./input.js?v=251";
+import { tileBelongsToDoor, tilesTouching } from "./level.js?v=251";
 
 const PLAYER_WIDTH = 22;
 const PLAYER_HEIGHT = 36;
@@ -17,6 +17,8 @@ const SLASH_TIME = 0.15;
 const SLASH_COOLDOWN = 0.4;
 // The E attack stays on screen for half a second.
 const WAVE_TIME = 0.5;
+// After E, wait a little before the next half-circle. 0.5 is the swing, 0.2 is the wait.
+const WAVE_COOLDOWN = 0.7;
 const KNOCKBACK_SPEED = 220;
 const KNOCKBACK_TIME = 0.09;
 // A dash is a short, fast slide in the direction he is facing.
@@ -45,6 +47,7 @@ export function createPlayer(startX, groundY) {
     waveUp: false,
     waveHasHit: false,
     attackCooldown: 0,
+    waveCooldown: 0,
     slashHasHit: false,
     knockTimer: 0,
     knockDir: 0,
@@ -72,6 +75,8 @@ export function createPlayer(startX, groundY) {
     swordCharge: 0,
     // True while the current slash is the charged one.
     slashCharged: false,
+    // True while he is standing on the hall chandelier. Attacks cannot hurt him then.
+    onChandelier: false,
   };
 }
 
@@ -124,14 +129,34 @@ export function updateHeal(player, holding, deltaTime) {
   }
 }
 
-// One touch takes one circle. The timer stops the next hit for a moment.
-export function hurtPlayer(player) {
-  if (player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0) {
+// One touch takes one circle, unless the hit asks for more. The timer stops the next hit for a moment.
+export function hurtPlayer(player, amount = 1) {
+  // Standing on the chandelier, no attack can take a heart.
+  if (player.onChandelier || player.hurtTimer > 0 || player.health <= 0 || player.pogoSafe > 0) {
     return false;
   }
-  player.health -= 1;
+  player.health = Math.max(0, player.health - amount);
   player.hurtTimer = 1;
+  // A hit stops the slash, the half-circle, and a sword charge.
+  player.slashTimer = 0;
+  player.waveTimer = 0;
+  player.swordCharge = 0;
+  player.slashCharged = false;
+  player.slashDown = false;
+  player.waveDown = false;
+  player.waveUp = false;
   return true;
+}
+
+// A clash stops the slash and the half-circle. The knight keeps his health.
+export function cancelPlayerAttack(player) {
+  player.slashTimer = 0;
+  player.waveTimer = 0;
+  player.swordCharge = 0;
+  player.slashCharged = false;
+  player.slashDown = false;
+  player.waveDown = false;
+  player.waveUp = false;
 }
 
 // A landed boss hit pushes the knight back a short distance.
@@ -242,9 +267,12 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
     player.slashCharged = false;
   }
 
-  if (waveJustPressed()) {
+  // Always read the edge, so a tap during the wait does not fire later.
+  const wavePressed = waveJustPressed();
+  if (wavePressed && player.waveCooldown <= 0) {
     const attackUp = isUpHeld();
     player.waveTimer = WAVE_TIME;
+    player.waveCooldown = WAVE_COOLDOWN;
     player.waveHasHit = false;
     // W + E points up on the ground or in the air. S still points the wave down.
     player.waveUp = attackUp;
@@ -274,6 +302,9 @@ export function updatePlayer(player, level, canvasWidth, deltaTime) {
   }
   if (player.attackCooldown > 0) {
     player.attackCooldown -= deltaTime;
+  }
+  if (player.waveCooldown > 0) {
+    player.waveCooldown -= deltaTime;
   }
   if (player.hurtTimer > 0) {
     player.hurtTimer -= deltaTime;

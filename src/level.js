@@ -553,6 +553,11 @@ export function tilesTouching(level, box) {
     if (overlapsBox(box, bar)) {
       tiles.push(bar);
     }
+    // The empty seat is a place the knight can stand.
+    const seat = throneSeat();
+    if (overlapsBox(box, seat)) {
+      tiles.push(seat);
+    }
   }
 
   return tiles;
@@ -562,6 +567,27 @@ export function tilesTouching(level, box) {
 function chandelierBar() {
   // oneWay lets the knight jump up through it and land on top.
   return { x: 342, y: 200, width: 116, height: 6, oneWay: true };
+}
+
+// True when the knight's feet are standing on the hall chandelier.
+export function knightOnChandelier(box) {
+  const bar = chandelierBar();
+  const feet = box.y + box.height;
+  const sameX = box.x < bar.x + bar.width && box.x + box.width > bar.x;
+  return sameX && Math.abs(feet - bar.y) <= 4;
+}
+
+// The throne seat, to the right of the tall back. oneWay lets him jump up onto it.
+function throneSeat() {
+  return { x: 48, y: 353, width: 70, height: 8, oneWay: true };
+}
+
+// True when the knight is sitting on the throne seat.
+export function knightOnThrone(box) {
+  const seat = throneSeat();
+  const feet = box.y + box.height;
+  const sameX = box.x < seat.x + seat.width && box.x + box.width > seat.x;
+  return sameX && Math.abs(feet - seat.y) <= 4;
 }
 
 // Solid parts of the throne: the tall back and the base. The seat stays open.
@@ -1091,9 +1117,15 @@ function drawHallBanners(ctx) {
 }
 
 // An iron chandelier with three candles. It hangs in the middle of the hall.
-function drawHallChandelier(ctx) {
+function drawHallChandelier(ctx, level) {
   const cx = 400;
   const bar = chandelierBar();
+  // A small sway while the knight stands on the bar.
+  const sway = Math.sin((level.chandelierAge || 0) * 10) * 0.03;
+  ctx.save();
+  ctx.translate(cx, 36);
+  ctx.rotate(sway);
+  ctx.translate(-cx, -36);
   // The chain reaches the iron bar the knight can stand on.
   ctx.fillStyle = "#8b949e";
   ctx.fillRect(cx - 2, 36, 4, bar.y - 50);
@@ -1117,6 +1149,16 @@ function drawHallChandelier(ctx) {
     ctx.closePath();
     ctx.fill();
   }
+  ctx.restore();
+}
+
+// The chandelier only sways while the knight is standing on it.
+export function updateChandelierShake(level, shaking, deltaTime) {
+  if (!shaking) {
+    level.chandelierAge = 0;
+    return;
+  }
+  level.chandelierAge = (level.chandelierAge || 0) + deltaTime;
 }
 
 // Dark bars with a lighter metal edge, so the closed exit looks like a cage.
@@ -1240,6 +1282,6 @@ export function drawLevel(ctx, level) {
 
   if (level.hallBanners) {
     drawHallBanners(ctx);
-    drawHallChandelier(ctx);
+    drawHallChandelier(ctx, level);
   }
 }

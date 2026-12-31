@@ -27,7 +27,7 @@ When a new key is added, or an old key starts doing something different, update 
 | --- | --- | --- |
 | Shape | A small curve. The chest sword is a swing with a thick gray part and a thin yellow edge. | A half circle. After the chest sword, it is the same gray and yellow swing. |
 | How long you see it | A quick flash (0.15 seconds) | Half a second |
-| Wait before the next one | A short wait (0.4 seconds) | You can press it again right away |
+| Wait before the next one | A short wait (0.4 seconds) | A little wait after the half-circle (0.2 seconds) |
 | Normal direction | Forward | Forward |
 | Hold S in the air | Points down | Points down |
 | Hold W | Still a normal slash | Points up, on the ground or in the air |
