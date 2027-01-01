@@ -1,8 +1,8 @@
-import { bossAttackClash, bossShotHits, bossSwingHits, bounceBug, bugTouches, cancelBossSwing, createBoss, createBug, createFlyer, createHopper, explodeAt, hitFlyer, parryAt, respawnEnemy, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=251";
-import { closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, findHighPlatform, firstFrogPillar, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, knightOnChandelier, knightOnThrone, openFrogCage, openStoneDoor, removeChestCage, touchesSpike, updateChandelierShake, updateDoorShake, useSwitch } from "./level.js?v=251";
-import { BALL_CHARGE, bouncePlayer, cancelPlayerAttack, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawIronCrest, drawPlayer, drawSlash, drawSwordCharge, drawSwordItem, drawWave } from "./player.js?v=251";
-import { ballKeyJustPressed, betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, lightningKeyJustPressed, respawnJustPressed } from "./input.js?v=251";
-import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=251";
+import { bossAttackClash, bossShotHits, bossSwingHits, bounceBug, bugTouches, cancelBossSwing, createBoss, createBug, createFlyer, createHopper, dustAt, explodeAt, hitFlyer, parryAt, respawnEnemy, trySecondBossBar, updateBoss, updateBug, updateExplosions, updateFlyer, updateHopper, updateParries, drawBoss, drawBossShot, drawBug, drawExplosions, drawFlyer, drawHopper, drawEnemyHealth, drawLightningMark, drawParries, LIGHTNING_MARK } from "./enemy.js?v=262";
+import { chandelierHitsBoss, closeFrogCage, closeStoneDoor, createBlankRoom, createClimbRoom, createHallRoom, createLevel, createRightRoom, createUpperRoom, doorIsOpen, drawLevel, dropChandelier, findHighPlatform, firstFrogPillar, frogCageClosed, hitChest, hitDoor, insideDoorHitbox, knightOnChandelier, knightOnThrone, openFrogCage, openStoneDoor, removeChestCage, resetChandelier, showChandelier, touchesSpike, updateChandelierFall, updateChandelierShake, updateDoorShake, useSwitch } from "./level.js?v=262";
+import { BALL_CHARGE, bouncePlayer, cancelPlayerAttack, createPlayer, getAttackBox, getPlayerBox, getWaveBox, hurtPlayer, placePlayer, shovePlayer, updateHeal, updatePlayer, drawBallCharge, drawHeal, drawIronCrest, drawPlayer, drawSlash, drawSwordCharge, drawSwordItem, drawWave } from "./player.js?v=262";
+import { ballKeyJustPressed, betterSwordJustPressed, isLeftMouseHeld, isQuickClick, jumpJustPressed, lightningJustPressed, lightningKeyJustPressed, respawnJustPressed } from "./input.js?v=262";
+import { chargeSpecial, drawFps, drawHealth, drawSpecial, SPECIAL_MAX } from "./ui.js?v=262";
 
 const canvas = document.getElementById("game");
 // alpha: false keeps the canvas opaque, which is faster on this laptop.
@@ -454,6 +454,10 @@ function frame(now) {
       respawnFirstFrogWave();
       openFrogCage(blankRoom);
     }
+    // A new visit hangs the chandelier back on the ceiling.
+    if (room === hallRoom) {
+      resetChandelier(hallRoom);
+    }
   }
 
   // The cage drops when the knight has the same x as the first pillar.
@@ -640,9 +644,29 @@ function frame(now) {
 
   const playerBox = getPlayerBox(player);
   // In the hall, standing on the chandelier makes every attack miss.
-  player.onChandelier = room === hallRoom && knightOnChandelier(playerBox);
+  player.onChandelier = room === hallRoom && knightOnChandelier(playerBox, hallRoom);
   if (room === hallRoom) {
-    updateChandelierShake(hallRoom, player.onChandelier, deltaTime);
+    // Attacking while standing on the chandelier knocks it down.
+    if (player.onChandelier && (player.slashTimer > 0 || player.waveTimer > 0)) {
+      dropChandelier(hallRoom);
+    }
+    updateChandelierFall(hallRoom, player, deltaTime);
+    // A small dust puff when the iron hits the floor.
+    if (hallRoom.chandelierJustLanded) {
+      dustAt(400, 400);
+    }
+    updateChandelierShake(hallRoom, player.onChandelier && !hallRoom.chandelierFalling && !hallRoom.chandelierDown, deltaTime);
+    // The chandelier defeats the boss only if it falls on him.
+    if (boss.health > 0 && chandelierHitsBoss(hallRoom, boss)) {
+      boss.health = 0;
+      boss.shots = [];
+      // The first empty bar starts the second bar. Only the second empty bar ends the fight.
+      if (trySecondBossBar(boss)) {
+        showChandelier(hallRoom);
+      } else if (bossDoorsLocked) {
+        unlockBossDoors();
+      }
+    }
   }
   useSwitch(room, playerBox);
   if (touchesSpike(room, playerBox)) {
@@ -765,6 +789,11 @@ function frame(now) {
         shoveFromBoss(player, bug);
       }
     }
+  }
+
+  // The first empty bar becomes a new bar of twelve. The crest waits until that bar is gone too.
+  if (trySecondBossBar(boss)) {
+    showChandelier(hallRoom);
   }
 
   // The fallen boss drops his iron crest. Q or a new visit puts him back, so an unclaimed crest waits.

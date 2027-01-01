@@ -1,4 +1,4 @@
-import { frogCageClosed, tilesTouching } from "./level.js?v=251";
+import { frogCageClosed, tilesTouching } from "./level.js?v=262";
 
 const BUG_WIDTH = 22;
 const BUG_HEIGHT = 16;
@@ -50,6 +50,10 @@ export function respawnEnemy(enemy) {
     enemy.healHold = 0;
     enemy.healCount = 0;
     enemy.angry = false;
+    // Q puts the first six-pip bar back.
+    enemy.secondBar = false;
+    enemy.maxHealth = 6;
+    enemy.health = 6;
     enemy.vx = 0;
     enemy.x = enemy.seatX;
     enemy.y = enemy.seatY - enemy.height;
@@ -422,6 +426,25 @@ export function explodeAt(x, y) {
   }
 }
 
+// A small gray puff when the chandelier hits the floor.
+export function dustAt(x, y) {
+  const count = 8;
+  for (let i = 0; i < count; i += 1) {
+    if (bits.length >= MAX_BITS) {
+      return;
+    }
+    const side = i < 4 ? -1 : 1;
+    bits.push({
+      x: x + side * (10 + (i % 4) * 8),
+      y,
+      vx: side * (50 + (i % 4) * 18),
+      vy: -40 - (i % 3) * 18,
+      life: 0.35,
+      dust: true,
+    });
+  }
+}
+
 export function updateExplosions(deltaTime) {
   for (let i = bits.length - 1; i >= 0; i -= 1) {
     const bit = bits[i];
@@ -432,6 +455,10 @@ export function updateExplosions(deltaTime) {
     }
     bit.x += bit.vx * deltaTime;
     bit.y += bit.vy * deltaTime;
+    // Dust falls back down after the puff.
+    if (bit.dust) {
+      bit.vy += 220 * deltaTime;
+    }
   }
 }
 
@@ -439,7 +466,11 @@ export function drawExplosions(ctx) {
   for (const bit of bits) {
     const size = bit.metal ? (bit.life > 0.15 ? 6 : 4) : (bit.life > 0.15 ? 4 : 2);
     // Metal sparks from a boss parry are bright white and gray.
-    ctx.fillStyle = bit.metal ? (bit.life > 0.15 ? "#ffffff" : "#9aa0a6") : "#e6edf3";
+    if (bit.dust) {
+      ctx.fillStyle = bit.life > 0.18 ? "#8b949e" : "#484f58";
+    } else {
+      ctx.fillStyle = bit.metal ? (bit.life > 0.15 ? "#ffffff" : "#9aa0a6") : "#e6edf3";
+    }
     ctx.fillRect(bit.x, bit.y, size, size);
   }
 }
@@ -645,8 +676,10 @@ export function createBoss(startX, seatY) {
     facing: 1,
     vx: 0,
     bounceTimer: 0,
-    health: 12,
-    maxHealth: 12,
+    health: 6,
+    maxHealth: 6,
+    // After the first bar is gone, a second bar of 12 appears.
+    secondBar: false,
     hitTimer: 0,
     returning: false,
     standing: false,
@@ -698,8 +731,22 @@ const SHOT_SPEED = 300;
 const SHOT_COOLDOWN = 1.1;
 const THROW_TIME = 0.2;
 // The lower his health, the more times he can heal back to full.
-const HEAL_AT = 6;
+const HEAL_AT = 3;
 const HEAL_FLASH = 0.4;
+
+// When the first bar hits zero, give him the original twelve health.
+export function trySecondBossBar(boss) {
+  if (boss.secondBar || boss.health > 0) {
+    return false;
+  }
+  boss.secondBar = true;
+  boss.maxHealth = 12;
+  boss.health = 12;
+  boss.healCount = 0;
+  boss.healing = false;
+  boss.shots = [];
+  return true;
+}
 
 // After the knight walks past the first third, the boss rises out of the chair.
 export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) {
@@ -735,6 +782,14 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     boss.pacing = true;
     pickShuffle(boss, playerX, playerY);
   }
+  // The falling chandelier pins him. He tries to shuffle away, but he stays put.
+  if (boss.secondBar && level.chandelierFalling && bossUnderChandelier(boss)) {
+    boss.vx = awayFromPlayer(boss, playerX);
+    boss.walkTime += deltaTime;
+    boss.y = 400 - boss.height;
+    facePlayer(boss, playerX);
+    return;
+  }
   // The plus stays up for a moment after the health jumps back to full.
   if (boss.healing) {
     boss.vx = 0;
@@ -746,7 +801,7 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime);
     return;
   }
-  if (boss.healCount < healLimit(boss.health, boss.angry)
+  if (boss.healCount < healLimit(boss)
     && boss.swingTimer <= 0 && boss.chargeTimer <= 0) {
     // One heal puts every health pip back.
     boss.health = boss.maxHealth;
@@ -758,7 +813,7 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
     return;
   }
   // Shuffle under the chandelier only when the knight is lined up with it and high enough.
-  const onChandelier = playerHighAtChandelier(playerX, playerY);
+  const onChandelier = boss.secondBar && playerHighAtChandelier(playerX, playerY);
   const close = !onChandelier && playerIsClose(boss, playerX);
   const far = !onChandelier && playerIsFar(boss, playerX);
   // Angry, he moves and attacks faster.
@@ -848,14 +903,28 @@ export function updateBoss(boss, playerX, playerY, level, roomWidth, deltaTime) 
   updateBossShot(boss, playerX, playerY, level, roomWidth, deltaTime);
 }
 
-// 6 health allows 1 heal, 4 allows 2, and 2 allows 3.
+// First bar: 3 health allows 1 heal, 2 allows 2, and 1 allows 3.
+// Second bar uses the original twelve-health heal points.
 // The red angry boss gets one extra heal at each step.
-function healLimit(health, angry) {
-  const extra = angry ? 1 : 0;
-  if (health <= 2) {
+function healLimit(boss) {
+  const extra = boss.angry ? 1 : 0;
+  const health = boss.health;
+  if (boss.maxHealth >= 12) {
+    if (health <= 2) {
+      return 3 + extra;
+    }
+    if (health <= 4) {
+      return 2 + extra;
+    }
+    if (health <= 6) {
+      return 1 + extra;
+    }
+    return 0;
+  }
+  if (health <= 1) {
     return 3 + extra;
   }
-  if (health <= 4) {
+  if (health <= 2) {
     return 2 + extra;
   }
   if (health <= HEAL_AT) {
@@ -1027,7 +1096,7 @@ export function bossAttackClash(boss, playerBox, attackBoxes) {
   const swingBox = bossSwingBox(boss);
   const swingWouldHit = swingBox
     && boxesOverlap(swingBox, playerBox)
-    && !(boss.swingUp && playerOnChandelier(playerBox.x, playerBox.y));
+    && !(boss.swingUp && boss.secondBar && playerOnChandelier(playerBox.x, playerBox.y));
   let swing = false;
   let shot = false;
   for (const attack of attackBoxes) {
@@ -1064,7 +1133,7 @@ export function bossSwingHits(boss, playerBox) {
     return false;
   }
   // The upward jab cannot reach a knight standing on the chandelier.
-  if (boss.swingUp && playerOnChandelier(playerBox.x, playerBox.y)) {
+  if (boss.swingUp && boss.secondBar && playerOnChandelier(playerBox.x, playerBox.y)) {
     return false;
   }
   const box = bossSwingBox(boss);
@@ -1170,9 +1239,14 @@ function playerAtChandelierX(playerX) {
   return playerX < CHANDELIER_X + CHANDELIER_W && playerRight > CHANDELIER_X;
 }
 
+// True when the boss body is under the chandelier iron.
+function bossUnderChandelier(boss) {
+  return boss.x < CHANDELIER_X + CHANDELIER_W && boss.x + boss.width > CHANDELIER_X;
+}
+
 // Pick a short step. If the knight is close, the step goes away from him.
 function pickShuffle(boss, playerX, playerY) {
-  if (playerHighAtChandelier(playerX, playerY)) {
+  if (boss.secondBar && playerHighAtChandelier(playerX, playerY)) {
     const bossCenter = boss.x + boss.width / 2;
     // Walk under the chandelier, then keep shuffling there.
     if (bossCenter < 370 || bossCenter > 430) {

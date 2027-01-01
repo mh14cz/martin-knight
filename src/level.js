@@ -122,6 +122,7 @@ export function createHallRoom() {
   const level = buildLevel(HALL);
   // Cloth banners hang on the hall walls. They are not solid.
   level.hallBanners = true;
+  resetChandelier(level);
   return level;
 }
 
@@ -548,9 +549,10 @@ export function tilesTouching(level, box) {
   }
 
   // The hall chandelier is a thin iron bar the knight can stand on.
+  // It only appears in the second part of the boss fight.
   if (level.hallBanners) {
-    const bar = chandelierBar();
-    if (overlapsBox(box, bar)) {
+    const bar = chandelierBar(level);
+    if (level.chandelierVisible && overlapsBox(box, bar)) {
       tiles.push(bar);
     }
     // The empty seat is a place the knight can stand.
@@ -564,14 +566,91 @@ export function tilesTouching(level, box) {
 }
 
 // Top of the iron arms. Higher in the hall, still a place the knight can stand.
-function chandelierBar() {
+function chandelierBar(level) {
   // oneWay lets the knight jump up through it and land on top.
-  return { x: 342, y: 200, width: 116, height: 6, oneWay: true };
+  const y = level && level.chandelierY != null ? level.chandelierY : 200;
+  return { x: 342, y, width: 116, height: 6, oneWay: true };
+}
+
+// Put the chandelier back on the ceiling.
+export function resetChandelier(level) {
+  level.chandelierY = 200;
+  level.chandelierVy = 0;
+  level.chandelierFalling = false;
+  level.chandelierDown = false;
+  level.chandelierJustLanded = false;
+  level.chandelierAge = 0;
+  // Hidden until the second health bar starts.
+  level.chandelierVisible = false;
+}
+
+// The second boss bar makes the chandelier appear, hanging from the ceiling.
+export function showChandelier(level) {
+  resetChandelier(level);
+  level.chandelierVisible = true;
+}
+
+// An attack on the chandelier knocks it loose.
+export function dropChandelier(level) {
+  if (level.chandelierFalling || level.chandelierDown) {
+    return;
+  }
+  level.chandelierFalling = true;
+  level.chandelierVy = 40;
+  level.chandelierAge = 0;
+}
+
+// The loose chandelier falls, and the knight rides it down if he is standing on it.
+export function updateChandelierFall(level, player, deltaTime) {
+  // The crush only lasts for the landing frame, not after the iron is on the floor.
+  level.chandelierJustLanded = false;
+  if (!level.chandelierFalling) {
+    return;
+  }
+  const before = level.chandelierY;
+  level.chandelierVy += 1300 * deltaTime;
+  level.chandelierY += level.chandelierVy * deltaTime;
+  const floorY = 400 - 6;
+  if (level.chandelierY >= floorY) {
+    level.chandelierY = floorY;
+    level.chandelierVy = 0;
+    level.chandelierFalling = false;
+    level.chandelierDown = true;
+    level.chandelierJustLanded = true;
+  }
+  const bar = chandelierBar(level);
+  const feet = player.y + 36;
+  const sameX = player.x < bar.x + bar.width && player.x + 22 > bar.x;
+  if (sameX && Math.abs(feet - before) <= 8) {
+    player.y += level.chandelierY - before;
+    player.vy = 0;
+    player.onGround = true;
+  }
+}
+
+// True only while the chandelier is falling onto the boss.
+export function chandelierHitsBoss(level, boss) {
+  if (!level.chandelierVisible) {
+    return false;
+  }
+  if (!level.chandelierFalling && !level.chandelierJustLanded) {
+    return false;
+  }
+  const bar = chandelierBar(level);
+  const sameX = boss.x < bar.x + bar.width && boss.x + boss.width > bar.x;
+  if (!sameX) {
+    return false;
+  }
+  // Wait until the iron reaches the boss.
+  return bar.y + bar.height >= boss.y && bar.y <= boss.y + boss.height;
 }
 
 // True when the knight's feet are standing on the hall chandelier.
-export function knightOnChandelier(box) {
-  const bar = chandelierBar();
+export function knightOnChandelier(box, level) {
+  if (!level.chandelierVisible) {
+    return false;
+  }
+  const bar = chandelierBar(level);
   const feet = box.y + box.height;
   const sameX = box.x < bar.x + bar.width && box.x + box.width > bar.x;
   return sameX && Math.abs(feet - bar.y) <= 4;
@@ -1119,35 +1198,49 @@ function drawHallBanners(ctx) {
 // An iron chandelier with three candles. It hangs in the middle of the hall.
 function drawHallChandelier(ctx, level) {
   const cx = 400;
-  const bar = chandelierBar();
-  // A small sway while the knight stands on the bar.
-  const sway = Math.sin((level.chandelierAge || 0) * 10) * 0.03;
+  const bar = chandelierBar(level);
+  const hanging = !level.chandelierFalling && !level.chandelierDown;
+  // A small sway while the knight stands on the hanging bar.
+  const sway = hanging ? Math.sin((level.chandelierAge || 0) * 10) * 0.03 : 0;
   ctx.save();
   ctx.translate(cx, 36);
   ctx.rotate(sway);
   ctx.translate(-cx, -36);
-  // The chain reaches the iron bar the knight can stand on.
+  // The chain reaches the iron bar only while the chandelier is still hanging.
   ctx.fillStyle = "#8b949e";
-  ctx.fillRect(cx - 2, 36, 4, bar.y - 50);
+  if (hanging) {
+    ctx.fillRect(cx - 2, 36, 4, bar.y - 50);
+  }
   ctx.fillRect(cx - 12, bar.y - 16, 24, 6);
   // Wider iron arms.
   ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
   ctx.fillRect(cx - 36, bar.y - 8, 6, 18);
   ctx.fillRect(cx + 30, bar.y - 8, 6, 18);
-  ctx.fillStyle = "#e6c35c";
-  ctx.fillRect(cx - 7, bar.y - 6, 14, 14);
+  // The gold middle piece sits on the middle candle. Hide it when the flames go out,
+  // otherwise that candle still looks lit.
+  if (hanging) {
+    ctx.fillStyle = "#e6c35c";
+    ctx.fillRect(cx - 7, bar.y - 6, 14, 14);
+  }
 
   const candles = [cx - 54, cx, cx + 54];
   for (const x of candles) {
     ctx.fillStyle = "#e6edf3";
     ctx.fillRect(x - 5, bar.y + 6, 10, 18);
-    ctx.fillStyle = "#ffe14a";
-    ctx.beginPath();
-    ctx.moveTo(x, bar.y - 10);
-    ctx.lineTo(x + 6, bar.y + 6);
-    ctx.lineTo(x - 6, bar.y + 6);
-    ctx.closePath();
-    ctx.fill();
+    // The flames go out as soon as the chandelier starts to fall.
+    if (hanging) {
+      ctx.fillStyle = "#ffe14a";
+      ctx.beginPath();
+      ctx.moveTo(x, bar.y - 10);
+      ctx.lineTo(x + 6, bar.y + 6);
+      ctx.lineTo(x - 6, bar.y + 6);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // A tiny dark wick stays on each blown-out candle.
+      ctx.fillStyle = "#1a100c";
+      ctx.fillRect(x - 1, bar.y + 2, 2, 4);
+    }
   }
   ctx.restore();
 }
@@ -1282,6 +1375,8 @@ export function drawLevel(ctx, level) {
 
   if (level.hallBanners) {
     drawHallBanners(ctx);
-    drawHallChandelier(ctx, level);
+    if (level.chandelierVisible) {
+      drawHallChandelier(ctx, level);
+    }
   }
 }
